@@ -3,6 +3,18 @@
 > 富士通 LIFEBOOK U9311/F（Tiger Lake i5-1145G7 + Iris Xe）跑 macOS Sequoia 的完整
 > OpenCore 引导配置与踩坑档案。历经 30+ 个调试阶段、200+ 次开机试验整理而成。
 
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [docs/HISTORY.md](docs/HISTORY.md) | **全过程时间线（11-08 → 12-11）**：每个卡点的现象、取证手段、结论、走过的弯路；区分 ✅ 已验证 / ⚠️ 未验证 / ❌ 已证伪 |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 症状 → 定位 → 修复速查（8 大固件坑 + 12 类症状） |
+| [docs/SECURITY.md](docs/SECURITY.md) | 安全说明 |
+| [docs/checksums-manifest.txt](docs/checksums-manifest.txt) | EFI 全量文件 sha256 清单 |
+| [scripts/glan-monitor.sh](scripts/glan-monitor.sh) | 有线网卡 / AMT / 关机状态监测脚本 |
+
+> 建议先读 HISTORY 定位自己卡在哪个阶段，再按本 README 的最终配置落地。
+
 ## 状态总览
 
 | 项目 | 状态 |
