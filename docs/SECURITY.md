@@ -1,6 +1,9 @@
-# ⚠️ 推送 GitHub 前必须脱敏
+# ⚠️ 推送 GitHub 前必须脱敏 — LIFEBOOK U9311/F（FMVU3403）
 
-本仓库包含个人设备真实信息，公开推送前必须处理以下字段：
+> English version: [SECURITY_EN.md](SECURITY_EN.md)
+>
+> 目标机器：富士通 LIFEBOOK U9311/F（机型代码 FMVU3403）。本仓库包含个人设备真实信息，
+> 公开推送前必须处理以下字段：
 
 ## 必脱敏项（config.plist 内）
 

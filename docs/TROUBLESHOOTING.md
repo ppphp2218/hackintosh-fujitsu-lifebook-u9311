@@ -1,5 +1,7 @@
-# 踩坑排错手册（症状 → 定位 → 修复）
+# 踩坑排错手册（症状 → 定位 → 修复）— LIFEBOOK U9311/F（FMVU3403）
 
+> English version: [TROUBLESHOOTING_EN.md](TROUBLESHOOTING_EN.md)
+>
 > 本文档整理自 2026-11-14 至 2026-12-10 共 30+ 阶段、200+ 次开机试验的完整踩坑档案。
 > 配套 U 盘资料：`_归档_U9311黑苹果完整配置说明-20261207.txt`（13 章+2 附录完整版）。
 
@@ -30,7 +32,7 @@ class/device/vendor-id=ffffffff）。12-11 双重平反实验证实：**当初�
 转接或纯 WiFi。**方法论沉淀**：① 屏蔽某硬件后症状照发 = 该硬件至少不是唯一凶手；②
 "驱动不加载"先查 DeviceProperties 伪造注入（ioreg class-code=ffffffff 是指纹）；③ **屏蔽
 有时不是冤案而是共存条件**——半死驱动（kextstat 在位但 !registered）对关机流程的破坏，
-远大于硬件缺席本身；④ AMT 占用 PHY 权限是 U9311 固件层不可绕过项（BIOS 无开关）。
+远大于硬件缺席本身；④ AMT 占用 PHY 权限是 U9311/F（FMVU3403）固件层不可绕过项（BIOS 无开关）。
 
 **① 亮度滑条灰**：PNLF _UID≠0x13 / 缺 -wex-blfix / WhateverXe 是旧二进制（sha 区分！0.8.7 版本号有两个不同二进制）/ Enabled=false。定位：`ioreg -l -w0 | grep -i WhateverXeBacklight`
 

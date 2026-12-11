@@ -1,15 +1,18 @@
-# Fujitsu LIFEBOOK U9311/F — OpenCore 黑苹果配置
+# Fujitsu LIFEBOOK U9311/F（机型代码 FMVU3403）— OpenCore 黑苹果配置
 
-> 富士通 LIFEBOOK U9311/F（Tiger Lake i5-1145G7 + Iris Xe）跑 macOS Sequoia 的完整
-> OpenCore 引导配置与踩坑档案。历经 30+ 个调试阶段、200+ 次开机试验整理而成。
+> English version: [README_EN.md](README_EN.md)
+>
+> 富士通 LIFEBOOK U9311/F（机型代码 **FMVU3403**，Tiger Lake i5-1145G7 + Iris Xe）跑 macOS
+> Sequoia 的完整 OpenCore 引导配置与踩坑档案。历经 30+ 个调试阶段、200+ 次开机试验整理而成。
 
 ## 文档
 
 | 文档 | 内容 |
 |---|---|
 | [docs/HISTORY.md](docs/HISTORY.md) | **全过程时间线（11-08 → 12-11）**：每个卡点的现象、取证手段、结论、走过的弯路；区分 ✅ 已验证 / ⚠️ 未验证 / ❌ 已证伪 |
-| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 症状 → 定位 → 修复速查（8 大固件坑 + 12 类症状） |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 症状 → 定位 → 修复速查（8 大固件坑 + 14 类症状） |
 | [docs/SECURITY.md](docs/SECURITY.md) | 安全说明 |
+| **English** | [README_EN](README_EN.md) · [HISTORY_EN](docs/HISTORY_EN.md) · [TROUBLESHOOTING_EN](docs/TROUBLESHOOTING_EN.md) · [SECURITY_EN](docs/SECURITY_EN.md) |
 | [docs/checksums-manifest.txt](docs/checksums-manifest.txt) | EFI 全量文件 sha256 清单 |
 | [scripts/glan-monitor.sh](scripts/glan-monitor.sh) | 有线网卡 / AMT / 关机状态监测脚本 |
 
@@ -29,7 +32,7 @@
 
 | 部件 | 型号/规格 |
 |---|---|
-| 机型 | Fujitsu LIFEBOOK U9311/F（13.3" FHD 1920×1080） |
+| 机型 | Fujitsu LIFEBOOK U9311/F（FMVU3403，13.3" FHD 1920×1080） |
 | CPU | Intel Core i5-1145G7 (Tiger Lake, 4C8T) |
 | GPU | Intel Iris Xe (TGL Gen12, DeviceID 0x9a49) |
 | 内存 | 8GB LPDDR4X-4267 板载（Micron 颗粒） |
@@ -51,14 +54,14 @@
 Failure after last point of entry to sleep`，12 次开机 `Sleep/Wakes since boot` 全 0）。
 同平台 Acer Swift 3 / Dell Latitude 5320（TGL）报同样症状，平台通病。**勿再当配置问题
 排查**；替代方案：pmset 永不自动睡眠（`sleep 0`、关屏独立可用），合盖请直接关机。详见
-[docs/HISTORY.md §8](docs/HISTORY.md)。
+[docs/HISTORY.md §10](docs/HISTORY.md)。
 ✅ 电池电量・✅ 关机（前提：网卡双层屏蔽在位，见 ⛔ 节）・✅ NVMe TRIM
 
 ❌ 有线网卡 I219-V —— **必须屏蔽（固件层铁律，2026-12-11 实验证实）**：这台机器的
 AMT/ME 有问题且 BIOS 无法关闭，永久占用 PHY 侧带权限 → IntelMausi 只能半死态加载
 （!registered）→ en1 不出现 + **关机不下电**。已用双层屏蔽（SSDT-GLANOFF + ffffffff
 毒药）落地，关机恢复干脆下电。完整因果链与触发条件见
-[⛔ 有线网卡 + AMT + 关机不下电](#-有线网卡不可用--amt-固件缺陷--关机不下电u9311-固件层铁律)
+[⛔ 有线网卡 + AMT + 关机不下电](#-有线网卡不可用--amt-固件缺陷--关机不下电u9311f--fmvu3403-固件层铁律)
 一节。有线网需求用 USB 转接，日常走 WiFi。
 
 未通过/未验证：➖ 深度睡眠唤醒时 WWAN/指纹 无驱动；➖ AirDrop（ForbiddenItlwm 不支持）；
@@ -137,13 +140,13 @@ NVMeFix 1.1.3（换 SN530 后已启用）
 
 详细加载顺序要求与禁用清单见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)。
 
-## ⛔ 有线网卡不可用 + AMT 固件缺陷 + 关机不下电（U9311 固件层铁律）
+## ⛔ 有线网卡不可用 + AMT 固件缺陷 + 关机不下电（U9311/F · FMVU3403 固件层铁律）
 
 **这三件事是一根因果链，本节是全仓库最重要的一节，动网卡配置前必读。**
 
 ### 1. 这台机器的 AMT 有问题，且无法关闭
 
-U9311 的 InsydeH2O 2.47 固件里，Intel AMT/ME 是**残缺且关不掉**的：
+U9311/F（FMVU3403）的 InsydeH2O 2.47 固件里，Intel AMT/ME 是**残缺且关不掉**的：
 
 - BIOS 设置里**没有**任何 AMT/ME 开关项（无 MEBx 入口，BIOS 菜单遍历确认）
 - ioreg 里 AMT 侧信道设备在位且 active：IMEI@16（8086:**a0e0**，HECI1）+ 8086:**a0e3**（AMT 侧信道）
@@ -240,7 +243,7 @@ config.plist 的 `PlatformInfo → Generic`，否则 iMessage/Handoff 等服务�
 - [1Revenger](https://github.com/1Revenger) — IntelSSTDMIC
 - [zxystd](https://github.com/zxystd) — IntelBluetoothFirmware / itlwm 系
 - [VoodooI2C](https://github.com/VoodooI2C/VoodooI2C) — 触摸板基础
-- ArchWiki — 富士通 U9311 VDDE 已知问题记录
+- ArchWiki — 富士通 U9311/F（FMVU3403）VDDE 已知问题记录
 
 ## 许可证
 
