@@ -1,0 +1,16 @@
+知识共享 署名—非商业性使用—相同方式共享 4.0 国际公共许可证 (CC BY-NC-SA 4.0)
+
+本仓库中由本仓库作者创作的文档与配置文件（README、docs/、config 结构说明等）
+以 CC BY-NC-SA 4.0 许可发布：https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh
+
+EFI 目录内的第三方二进制（OpenCore、Lilu、WhateverXe、VoodooI2C 等及其衍生）
+版权归各自上游项目与作者所有，遵循其原许可证，此处仅作个人设备配置存档分发。
+凡未被本许可证覆盖的部分，以各自上游许可证为准。
+
+---
+
+Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+(CC BY-NC-SA 4.0). Docs and configuration files authored in this repository
+are licensed under CC BY-NC-SA 4.0. Third-party binaries under EFI/ belong
+to their upstream projects and are distributed here only as a personal
+device configuration archive under their original licenses.

@@ -1,0 +1,11 @@
+.DS_Store
+._*
+*.apfs
+# U 盘调试日志与临时产物不入库
+opencore-*.txt
+# 本机路径类快照不入库
+_SNAPSHOT-*/
+.workbuddy/
+# 含真实三码的本地调试备份，不入库（历史实验态，对开源用户无价值）
+EFI/OC/config.plist.*
+EFI/OC/config-good.plist
