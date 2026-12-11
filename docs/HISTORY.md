@@ -1,4 +1,4 @@
-# 全过程时间线（2026-11-08 → 2026-12-11）
+# 全过程时间线（2026-10-19 → 2026-12-11）
 
 > 本文补 README 缺的「过程」：每个卡点的**现象 → 取证手段 → 结论 → 配置变更**，
 > 以及走过的弯路。README 记录最终状态，本文记录它怎么来的。
@@ -10,100 +10,257 @@
 
 | 阶段 | 时间 | 目标 | 卡点 | 结论 | 状态 |
 |---|---|---|---|---|---|
-| 1 | 11-08 ~ 11-09 | 越过引导层 | `EXITBS:START` 挂起 | Booter Quirks 7 项 + Cpuid1Data 纠正 | ✅ |
-| 2 | 11-09 ~ 11-13 | 进安装器 | Apple 禁止符号 | SMBIOS 换到目标系统白名单机型 | ✅ |
-| 3 | 11-15 ~ 12-05 | 内屏点亮 | 进度条卡一半（CoreAnalyticsHub → cpus → IOResources 死循环） | WEX 版本与载荷配对 + eDP 参数 | ✅ |
-| 4 | 12-05 ~ 12-06 | 系统落地 | 启动后 67 秒有序关机 | 配置型假设全部排除 → 转取证 | ✅ 已越过 |
-| 5 | 12-06 | 修触摸板/关机/声卡/电池 | VoodooI2C 不认 TGL-LP、`_PTS` 补丁打错对象 | 换 master 构建 + opcode 精确补丁 + 动态 PMCSR | ✅ |
-| 6 | 12-06 晚 | 一并修 FACP S0ix | 苹果标 → 黑屏 → 重启 | **ACPI Add 加载 FACP = 双表崩溃** | ❌ 方案作废 |
-| 7 | 12-07 00~03 | 保住修复进展 | 进度条卡一半（重做 SSDT 后） | DSDT 逐字节复原 + ESP 写入受 Windows 保护 | ✅ |
-| 8 | 12-08 ~ 12-11 | 稳定运行 | GPU hang 风暴、有线网卡、关机不下电、**S3 睡眠定论** | 载荷配对、GLAN 双层屏蔽、AMT 缺陷定论、**S3 = 固件级不可用（睡眠即重启）** | ✅ |
+| 0 | 10-19 ~ 10-20 | — | 富士通项目**归档** | 转攻宏碁 A715-74G 双系统 | 已归档 |
+| 1 | 11-08 ~ 11-09 | 重启项目、越过引导层 | `EXITBS:START` 挂起 | Booter Quirks 7 项 + `Cpuid1Data` 纠正 | ✅ |
+| 2 | 11-09 ~ 11-13 | 进安装器 | Apple 禁止符号 | SMBIOS 进白名单，最终定 15,4 | ✅ |
+| 3 | 11-15 ~ 11-17 | 内屏点亮 | 进度条卡一半 / `CoreAnalyticsHub` 静默 | ❌ 当时判定为「天花板」，**实为 DSDT 加载中止** | 误判 |
+| 4 | **12-05** | 找到真正的卡点 | `cpus` / `pci` / `CoreAnalyticsHub` | ★ **DSDT 里 `PCHS` 条件块 + 无条件 `Scope(HS09)` → 整表中止 → 7 表级联失败** | ✅ 定案 |
+| 5 | 12-06 | 系统落地 | 启动后 67 秒有序关机 | 配置型假设全部排除 → 停止盲改、转取证 | ✅ 已越过 |
+| 6 | 12-06 | 触摸板 / 关机 / SMBIOS | VoodooI2C 不认 TGL-LP；`_PTS` 补丁打错对象 | 换 master 构建 + opcode 精确补丁 | ✅ |
+| 7 | 12-06 晚 | 一并修 FACP S0ix | 苹果标 → 黑屏 → 重启 | **ACPI Add 加载 FACP = 双表崩溃** | ❌ 方案作废 |
+| 8 | 12-07 00~03 | 保住修复进展 | 重做 SSDT 后卡死 | DSDT 逐字节复原 + ESP 写保护 | ✅ |
+| 9 | 12-08 ~ 12-11 | 稳定运行 | GPU hang、有线网卡、关机不下电、S3 睡眠 | 载荷配对、GLAN 双层屏蔽、AMT 定论、S3 = 固件级不可用 | ✅ |
+
+> **一句话因果**：11 月一直「卡一半」，不是显卡、不是 kext 数量，而是**原厂 DSDT 自身加载中止**；
+> 12-05 修好 DSDT 后系统才能起来，后面所有硬件修复才有意义。
 
 ---
 
-## 1. 越过引导层（11-08 ~ 11-09）
+## 1. 阶段 0：归档与转向（10-19 ~ 10-20）
 
-### 现象
-卡在 `AAPL: #[EB|LOG:EXITBS:START]` 之后，无任何后续输出。同一套 EFI 换机型/换 quirks 表现不同，说明是固件交接阶段问题，不是驱动问题。
+- **10-19**：用户明确**放弃富士通 U9311/F，项目归档**，转攻主力机宏碁 A715-74G 双系统。
+  当日交付 `E:/黑苹果安装/A715-74G-黑苹果/00-双系统安装计划.md`。
+- **10-20**：A715 方案定为「Win11 与 macOS 同装 SN530、镁光 2200 在 macOS 下 SSDT 屏蔽」，
+  实机采集到 `镁光 = _SB.PCI0.RP21.PXSX`、`SN530 = _SB.PCI0.RP09.PXSX`。
+- 此后 A715 主线**冻结**（用户要求先不动这台电脑分区），富士通在 **11-08** 被重新捡起。
 
-### 取证与结论
-- **Booter Quirks 二分法**（一次只动一项，记录是否越过）得出 7 项必须全开：
+> ⚠️ 这段是项目真实起点：U9311 不是从 11 月开始，而是「10 月放弃 → 11 月重启」。
+> 重启的触发点是 **WhateverXe 开源（TGL Iris Xe 被驱动）** 这条新情报。
+
+---
+
+## 2. 重启与越过引导层（11-08 ~ 11-09）
+
+### 重启判断
+- 新变量只有两个：WhateverXe 能驱动 9A49（本机 Iris Xe）、以及**换 macOS 大版本**。
+- 判断逻辑：`EXITBS` 在内核之前，显卡驱动在内核之后——显卡驱动**修不了** EBS 死局，
+  但换 macOS 版本可以（不同版本的 boot.efi 内存映射处理不同）。
+- 决策：先做 **Level 0 = Linux Live USB 对照**（零风险），Linux 能过才重测 macOS。
+
+### 越过引导层
+- **Booter Quirks 二分法**（一次只动一项）得出 7 项必须全开：
   `AvoidRuntimeDefrag` + `DevirtualiseMmio` + `EnableSafeModeSlide` + `ProtectUefiServices` +
   `ProvideCustomSlide` + `RebuildAppleMemoryMap` + `SyncRuntimePermissions`。
-  ✅ 实机验证；后续所有版本沿用，未再改动。
-- **`Cpuid1Data` 写错**：早期填的是非标准 `A0 6E 07 00`，导致内核早期初始化异常。
-  改为 Ice Lake 标准 **`E5 06 07 00`** 后越过。
+  ✅ 实机验证；后续所有版本沿用。
+- **`Cpuid1Data` 写错**：早期填非标准 `A0 6E 07 00`，改为 Ice Lake 标准 **`E5 06 07 00`** 后越过。
   ✅ 当时验证通过（最终配置以 `EFI/OC/config.plist` 为准）。
-- `PCI (build...)` 卡死：满屏 OEM `AE_NOT_FOUND` 属噪音，真因是 2021 年前后的旧 kext/quirk 组合。
-  **精简到 4 个 kext + 6 个 quirk** 后跨过。✅
+- `PCI (build...)` 卡死：满屏 OEM `AE_NOT_FOUND` 是噪音，真因是旧 kext/quirk 组合；
+  精简到 **4 个 kext + 6 个 quirk** 后跨过。✅
 
-> 教训：`EXITBS` 之后无输出 ≠ 内核崩了。先确认「控制权是否已交给内核」，
-> 再判断是引导层还是内核层，能省掉大量盲改。
+> 教训：`EXITBS` 之后无输出 ≠ 内核崩了。先确认「控制权是否已交给内核」再选方向。
 
 ---
 
-## 2. 进安装器：Apple 禁止符号（11-09 ~ 11-13）
+## 3. 进安装器：Apple 禁止符号（11-09 ~ 11-13）
 
-- 现象：OC 正常、kext 正常，但内核拒绝启动，显示禁止符号。
-- 根因：SMBIOS 机型不在目标系统的 `PlatformSupport.plist` 白名单内（当时试 Tahoe 26，
+- 根因：SMBIOS 机型不在目标系统 `PlatformSupport.plist` 白名单内（当时试 Tahoe 26，
   `MacBookPro16,3` 不在名单）。
-- 处置：换成白名单内机型；后续 Sequoia 路线定版 **MacBookPro15,4**
-  （Coffee Lake，CPU 拓扑与 i5-1145G7 匹配度好）。
-- ⚠️ README 明确「别换 16,2 Ice Lake，实测引入额外显卡/电源问题」——这是后期回归实验的结论。
+- 处置：换白名单内机型；Sequoia 路线最终定版 **MacBookPro15,4**。
+- ⚠️ README 明确「别换 16,2 Ice Lake」——后期回归实验结论。
 
 ---
 
-## 3. 内屏点亮：进度条卡一半（11-15 ~ 12-05）
+## 4. 天花板误判：CoreAnalyticsHub（11-15 ~ 11-17）
 
-这是本项目耗时最长的一段，**30+ 变体、200+ 次开机**主要消耗在这里。
+> 这一段是**反面教材**：现象被当成结论，真正的根因一个月后才找到。
 
-### 现象演进（同一台机器，仅改日志参数就会改变卡点位置）
-
+### 现象（同一台机器，改日志参数就换卡点）
 ```
 CoreAnalyticsHub start completed ──io=0xff──▶ cpus ──▶ PCI (build...)
         ──io=0xff + WEX/AMFIPass──▶ IOResources: family specific matching fails（刷屏）
         ──▶ config: terminating
 ```
 
-| 参数组合 | 最后一行 | 判读 |
+| 参数组合 | 最后一行 | 当时判读 |
 |---|---|---|
-| 无 `-v` | 进度条约一半停住 | 用户日常现象 |
-| `-v debug=0x100 msgbuf=1048576` | `CoreAnalyticsHub start completed` 后静默 | IOKit 服务注册早期 |
+| 无 `-v` | 进度条约一半（极缓慢移动后停住） | 用户日常现象 |
+| `-v debug=0x100 msgbuf=1048576` | `CoreAnalyticsHub start completed` 后静默 90 分钟 | IOKit 服务注册早期 |
 | `debug=0x12a io=0x40` | 退回 `cpus` / `pci (build...)` | 日志量不足 |
-| `debug=0x12a io=0xff` + WEX + AMFIPass | 过 CoreAnalyticsHub、过 cpus，`IOAccelerator`/`IOFB` 全部 start 成功 | **推进最远** |
+| `debug=0x12a io=0xff` + WEX + AMFIPass | 过 CoreAnalyticsHub、过 cpus，`IOAccelerator`/`IOFB` 全部 start 成功 | 「推进最远」 |
 
-**关键认知**：`io=0xff` 的 IOKit 全量输出本身是时序变量，不只是「看更多信息」。
-所以「加了某参数就好了」不能直接归因到那个参数。
+**关键认知**：`io=0xff` 的 IOKit 全量输出本身是时序变量，不只是「看更多信息」，
+所以「加了某参数就好」不能直接归因到该参数。
 
-### 走过的弯路（❌ 勿再试）
-- **以为 Recovery/安装器必须有显卡加速**：OC 无法向 System KC 注入显卡栈，
-  但**安装器无加速也能显示界面**（上游 README 与官方 issue 均证实）。
-  这条错误推论曾导致「必须外部铺盘」的错误结论，浪费了大量时间。
-- **直接 `dd` 提取 `SharedSupport.dmg`**：内部 70 个 RAW chunk 无一满足 `out_off == comp_off`，
-  ZERO chunk 会被跳过，必须按 blkx 逐段重建。❌
-- **ESXi 跳板路线**（R720 / Monterey 12.7.6 / VMDK 写回）：介质、unlocker、写回脚本都做完了，
-  但直装路线先跑通，**该路线整体未采用**，仅作历史备查。❌
+### 11-16 的错误结论（19 号文档）
+「无串口 / 无第二台 Mac 做 kdp / 无 NMI ⇒ 定位手段到顶 ⇒ **CoreAnalyticsHub 天花板**，
+不再改 config、不再出配置让用户重启测试。」
 
-### 最终解法
-内屏点亮依赖三件事同时成立（缺一即卡半或黑屏）：
-1. **WhateverXe 内核 kext 与用户态 Graphics 载荷版本配对**（详见 §8 与 README 对应章节）；
+**唯一做对的地方**：当时就排除了「WEX 造成卡点」——Recovery 和完整安装器都没有 WEX，
+却卡同一点，证明卡点在驱动层之下。✅ 这个判断后来被证实正确。
+
+### 11-17 的次优结论（27 号文档）
+把 `cpus` 卡死归因于「DSDT 用旧式 `Processor(PR00)`、SSDT 用 `DeviceObj` 声明 External，
+类型不匹配」。方向对了一半（确实指向 DSDT），但**不是中止点**——
+12-05 的证据显示 DSDT 在 PR00（line 27591）**之前**就已中止，PR00 根本没被创建。
+⚠️ 该结论已降级为「曾经的误判」。
+
+### 内屏点亮：真正相关的三个条件（与 DSDT 无关）
+1. WhateverXe 内核 kext 与用户态 Graphics 载荷**配套**（详见 §10）；
 2. `-wex-tgl-edp-keep` 保持 TGL eDP 连接，避免背光初始化时内屏被断开；
 3. `-allow3d -disablegfxfirmware`（TGL 必需）。✅
 
+### 走过的弯路（❌ 勿再试）
+- **以为安装器必须有显卡加速**：OC 无法向 System KC 注入显卡栈，但**安装器无加速也能显示界面**。
+  这条错误推论曾推出「必须外部铺盘」的错误结论，浪费大量时间。
+- **直接 `dd` 提取 `SharedSupport.dmg`**：70 个 RAW chunk 无一满足 `out_off == comp_off`，
+  ZERO chunk 会被跳过，必须按 blkx 逐段重建。❌
+- **ESXi 跳板路线**（R720 / Monterey 12.7.6 / VMDK 写回）：介质与写回脚本都做完了，
+  直装先跑通，**整体未采用**。❌
+
 ---
 
-## 4. 系统落地：启动后 67 秒有序关机（12-06）
+## 5. ★ 初期 DSDT 加载中止：`cpus`/`pci`/`CoreAnalyticsHub` 的真正根因（12-05）
+
+> 本节是整条时间线的**枢纽**。前面一个月的「卡一半」全部由此解释。
+
+### 5.1 背景
+
+- 11-16 已判定「天花板」，11-17 之后项目停滞（⚠️ 11-17~12-04 无记录，推断为暂停）。
+- 12-05 重启排查，目标从「点亮内屏」退回到更基础的层次：**先让 ACPI 命名空间完整**。
+- 当时的困惑点：OC 层全绿（DEBUG 无实质错误、ocvalidate PASS），kext 注入全部 `Success`，
+  但内核在 `cpus` / `pci` 阶段停住——说明**问题在 ACPI 表内容本身，不在引导器**。
+
+### 5.2 表现（可复现的判读信号）
+
+逐帧 OCR 抓到的关键行（视频 37263 / 37268 等）：
+
+```
+ACPI: DSDT 0x000000003C841000 059133 (v02 FUJ FJNB2E2 ...)   ← 表确实被 OC 加载
+[\_SB_.PC00.XHCI.RHUB.HS09] Namespace lookup failure, AE_NOT_FOUND (20160930/dswload-292)
+7 table load failures, 18 successful                          ← 7 张表失败
+... Registering: .../cpus                                     ← 卡在这
+```
+
+三条可判读信号：
+1. **`HS09 ... AE_NOT_FOUND (dswload-292)`** —— `dswload` = **第一遍加载**，不是运行期；
+2. **`table load failures = 7`** —— 不是单表问题，是级联；
+3. **卡 `cpus` / `pci`** —— CPU/PCI 命名空间不完整的必然结果。
+
+### 5.3 排查过程（四轮递进，每轮都被实机结果修正）
+
+**第 1 轮（29 号）：先排除「前向引用」假设**
+- 实锤 PCI 根是 `Device(PC00)`（DSDT line 6334，`_HID=PNP0A08` @6336）；
+  原厂 DSDT 里 **`PCI0` 出现 0 次**、`PC00` 出现 1260 次。
+- 343 个 External 中 66 个前向引用**全部在 Method 内部**（执行期才解析，不会加载时失败）；
+  顶层是 4 空格缩进的语句，Scope 全是**后向引用**，无 Alias、无顶层读值。
+  ⇒ **DSDT 不是死于前向引用**。
+- 但 DSDT 确实**没建成关键对象**：撤 PR patch 后 CpuSsdt 仍报 `\_SB.PR00 找不到`，
+  而 PR00 在 line 27591 —— 只能说明 **DSDT 在 PR00 之前就中止了**。
+- 级联链闭环：
+  `DSDT 部分失败 → PR00/GFX0 未建 → CpuSsdt/IgfxSsdt 失败 → DD1F 未建 → Win8Ssdt 失败
+   → 共 7 表失败 → PCI 枚举失败 → 卡 cpus`
+- ⚠️ 当时仍不知道「DSDT 到底在哪一行中止」。
+
+**第 2 轮（30 号）：定位到 `PCHS` 条件定义块**
+- DSDT 里存在**模块级 `If`**（表加载时立即执行）：
+
+```asl
+Name (PNVB, 0x43EC3298)                    // 物理内存处的 16 位字段
+OperationRegion (PNVA, SystemMemory, PNVB, PNVL)
+Field (PNVA, ...) { PCHS, 16, ... }
+
+If (((PCHS == PCHL) || (PCHS == PCHH)))    // line 10665，PCHL=2, PCHH=1
+{
+    Scope (_SB.PC00.XHCI.RHUB)
+    {
+        Device (HS09) {...}  Device (HS10) {...}  Device (HS11) {...}
+        Device (HS12) {...}  Device (USR1) {...}  Device (USR2) {...}
+    }
+}
+
+Scope (_SB.PC00.XHCI.RHUB.HS09) {...}      // line 23892，无条件引用
+```
+
+- macOS 下 `PCHS` 从物理内存 `0x43EC3298` 读到 **0**（NVS 页未保留）→ 条件为假 →
+  HS09/10/11/12/USR1/USR2 **全部跳过定义** → 走到 23892 行无条件 `Scope(HS09)` →
+  `AE_NOT_FOUND` → **整张 DSDT 加载中止**。
+- 全量扫描确认：**「条件定义 + 无条件顶层 Scope 引用」只有这一处**。
+  HS01-08、SS01-06、THC0/1、I2C5、PEG0.PEGP 等全无条件定义，安全；
+  HS13/14、SS07-10 虽在另一个条件块，但无任何无条件引用，本机 PCH-LP 本就不该有。
+- 首版修法：iasl 改 `If (One)` 重编译 → 363749 B，但**实测仍卡**（18:55/18:56 两次启动）。
+
+**第 3 轮（31 号）：一字节等长 patch，让条件恒真**
+- 放弃重编译（会改变 External/布局，老 ACPICA 曾拒绝加载 INTL 表头），改**原厂 AML 等长 patch**：
+  - offset 46594（0xB602）`A0 4E 08` + 19B 谓词；
+  - 只把 `PCHL`（`50 43 48 **4C**`）改成 `PCHS`（`50 43 48 **53**`）→ `PCHS == PCHS` **恒真**；
+  - 重算 checksum `0xBB → 0xB4`；**全表仅 2 字节差异**，长度 364851 不变。
+- **实机结果：仍然卡**。视频 37263 逐帧证据：`ACPI: DSDT ... 059133 (v02 FUJ FJNB2E2)`
+  证明 bytefix 确实被加载，但 `HS09 ... AE_NOT_FOUND (dswload-292)` 与 `7 table load failures`
+  一字未变。
+
+**第 4 轮（32 号）：定论 —— ACPICA 两遍加载，`If` 里的对象永远赶不上第一遍**
+
+macOS 内核 ACPICA 20160930 是**两遍加载**：
+- **第一遍 `dswload`**：只创建模块级 / `Scope` 内的命名对象；
+  **`If` 块内的对象推迟到第二遍**（`dswload2` / 执行期）才创建。
+- line 23892 的无条件 `Scope(HS09)` 在**第一遍**就要解析目标。
+- ⇒ **无论 `If` 真假**（`If (One)`、`PCHS == PCHS` 都一样），HS09 都赶不上第一遍。
+- ⇒ 唯一修法：**把 HS09 的定义移出 `If`，放进第一遍就会加载的 `Scope`**。
+
+### 5.4 结论与修复（v4 noopfix）
+
+| 版本 | 手法 | HS09 第一遍可见？ | 实机 |
+|---|---|---|---|
+| 外援版（`If (One)`，重编译） | 条件恒真 | ❌ If 块推迟 | 卡 |
+| v2 bytefix（`PCHS == PCHS`） | 条件恒真 | ❌ 同上 | 卡（视频实锤） |
+| v3 scopefix（双层 Scope） | If→Scope | 理论 ✅ | ❌ iasl 回测 7×Error 6148，废弃 |
+| **v4 noopfix（单层 Scope + Noop）** | **If→Scope** | ✅ | ✅ 采用 |
+
+v4 的字节改动（基于原厂表，**长度守恒 364851 B**）：
+
+| 偏移 | 原厂 | 新版 |
+|---|---|---|
+| 46591~46612（22B） | `A0 4E 08` + 19B 谓词（`If`） | `10 4E 08` + `5C 2F 04` + `\_SB.PC00.XHCI.RHUB`（**ScopeOp**，同 PkgLength 142） |
+| 46613~46633（21B） | 内层 Scope 头 `10 48 07 2F 04 ...` | **21 × `A3`（Noop）** |
+| 9 | checksum | 重算 = `0x4C` |
+
+- 长度守恒校验：外层 Scope PkgLen 142 = 2(len) + 19(name) + 21(Noop) + 100(六个 Device)。
+- HS09/10/11/12/USR1/USR2 六个 Device **字节原样未动**，直接挂在
+  `Scope(\_SB.PC00.XHCI.RHUB)` 下 → **第一遍即定义**。
+- 差异范围：仅 offset 9 + 46591~46633，**其余 364809 字节与原厂逐字节一致**；
+  `sha256 = 77faf900495c397a…`，OEM/Compiler 仍为 `FUJ`（保留原厂身份）。
+- iasl 回编译 **0 Errors**，5644 named objects，与原厂对照组同级。✅
+
+### 5.5 与后续工作的关系（为什么这一节是枢纽）
+
+1. **12-05 之后系统才能起来**：DSDT 完整 → PR00/GFX0/DD1F 建立 → 7 张原厂表加载成功
+   → CPU/PCI 命名空间完整 → 越过 `cpus` / `pci` / `CoreAnalyticsHub`。
+2. **后续所有 DSDT 修改都基于 v4**：thermalfix → powerfix（`9cc2479b`）
+   → 12-07 的 01:34 baked 版（`cb9220be`，含 `CMB1._STA=0x1F` + TPD0 `TPDM bypass`）
+   → 最终稳定版（见 README 的 DSDT 条目）。
+3. **方法论被反复复用**：
+   - 「条件定义 + 无条件引用」是 ACPI 通用陷阱 → 后来查电池 `CMB1._STA`、
+     触摸板 `TPD0._STA` 都是同一类扫描思路；
+   - 「重编译 vs 字节 patch」的取舍 → 后来 FACP 只用 `Patch`、`_PTS` 用 opcode 精确 Find；
+   - 「先 diff 原始表与在用表」→ 电池差点被误判成固件问题，正是靠这条纠正。
+4. **误判的代价被记录**：11-16 的「天花板」结论让项目停了一个月；
+   真正的信号（`HS09 AE_NOT_FOUND (dswload-292)` + `7 table load failures`）
+   其实在 11 月就已出现在日志里，只是被当成「SSDT 噪音」跳过了。
+
+> **可复用判读法**：以后看到 `dswload-*` 报 `AE_NOT_FOUND` + 多表失败，先查
+> 「被引用的对象是否被包在模块级 `If` 里」，再查引用是否无条件。两条一起成立就是本坑。
+
+---
+
+## 6. 系统落地：启动后 67 秒有序关机（12-06）
 
 ### 现象定性（已实锤）
-清晰照片读出的日志：
-
 ```
 locationd[601] ... exited due to exit(0)
 (pid/601 locationd) <Notice>: shuting down
 RootDomainUserClient::terminatePhase1(00000004)
 systemkeychain[901] exited due to exit(0), ran for 70693ms
 ```
-
 `systemkeychain` 运行时长 67422 / 67009 / 67250 / 70693 ms —— **高度一致的定时器**。
 `exit(0)` = 正常退出，`terminatePhase1` = 系统主动有序关机。
 ⇒ **不是 panic，是「有东西在启动后约 60–70 秒主动发起 shutdown」**。
@@ -115,50 +272,49 @@ systemkeychain[901] exited due to exit(0), ran for 70693ms
 
 ---
 
-## 5. 触摸板 / 关机 / SMBIOS 三连修（12-06）
+## 7. 触摸板 / 关机 / SMBIOS 三连修（12-06）
 
 ### ① 触摸板：真凶是 kext 不认 TGL-LP 的 PCI ID
-- 盘上 **VoodooI2C 2.9.1 正式版** 的 PCI 匹配只有 `0x06e8` / `0x02e8` / `0x34e8`（CML/ICL），
+- 盘上 **VoodooI2C 2.9.1 正式版** PCI 匹配只有 `0x06e8` / `0x02e8` / `0x34e8`（CML/ICL），
   本机 I2C 控制器实测 **`8086:A0E8`（TGL-LP）**——**根本没这个 ID，启用也白搭**。
 - 解法：换 **master CI 构建**（commit `1b660b65`），新增
   `VoodooI2CPCITigerLakeLPController=0xa0e8` + `VoodooGPIOTigerLakeLP=INT34C5/INTC1055`。
-- ✅ 实机验证：触摸板走 GPIO 中断、顺滑；`-vi2c-force-polling` 必须移除（否则钉死 8ms 轮询）。
-- ❌ 更大的弯路在后面才被发现：**早期所有触摸板补丁都打在 I2C0/TPD0（空总线，物理无设备）**，
+- ✅ 实机验证：GPIO 中断、顺滑；`-vi2c-force-polling` 必须移除（否则钉死 8ms 轮询）。
+- ❌ 更大的弯路：**早期触摸板补丁全打在 I2C0/TPD0（空总线，物理无设备）**，
   nub 能建但 `VoodooI2CHIDDevice` 恒为 0。真设备是 **I2C3 的 EPTP**，
   其 `_HID` 是运行时写入的 72 位固件字段 → 必须自建 **SSDT-TPAD3**（静态 `_HID="PNP0C50"` + GpioInt）。
   **教训：先取证固件到底启用了哪个设备，再写补丁。**
 
 ### ② 关机不断电：`_PTS` 补丁打错对象（经典陷阱）
 - 原厂 `_PTS`（`Scope \`）**无 `Arg0==5` 分支**，从不关 xHCI PME。
-- Dortania 默认的裸 `_PTS` 补丁（`Find` 裸名字 + `Count=1`）会命中 **偏移 2507**，
-  而那是 `_SB_.TPM_.PTS_` 的**路径引用**（NameSeg `PTS_` 恰含 `_PTS` 子串）。
+- Dortania 默认裸 `_PTS` 补丁（裸名字 + `Count=1`）会命中 **偏移 2507**，
+  而那是 `_SB_.TPM_.PTS_` 的**路径引用**（NameSeg `PTS_` 恰含 `_PTS` 子串）；
   真方法定义在偏移 **105059**（opcode `14 40 06`）。
 - 后果：真 `_PTS` 没改名 → SSDT 再定义 `_PTS` → **方法冲突，修复失效**。
 - ✅ 解法：带 opcode 的精确 Find ——
   `_PTS`: `14 40 06 5F505453 01`（唯一命中 105059）；
   `GPRW`: `14 40 06 47505257 02`（裸 `GPRW` 出现 61 次，精确版唯一命中 110969）。
 - **ASL 硬规则**：`CreateByteField` 只能作用于 Buffer，不能作用于 OperationRegion；
-  PMCSR 在 **PCI 配置空间**不在 MMIO，偏移因设备而异 → **动态遍历能力链表**（Cap ID=0x01），
+  PMCSR 在 **PCI 配置空间**不在 MMIO，偏移因设备而异 → **动态遍历能力链表**（Cap ID=0x01）；
   `_PTS` 里**绝不能提前写 SLP_EN**（会在 macOS 完成关机前触发 S5，有损坏文件系统风险）。
 
 ### ③ SMBIOS 被「标准 OC」配置带偏
-- 系统是在 `MacBookPro15,4` / Serial `FVFYR8YBL40Y` 下安装激活的，
-  但套用一份「标准 OC-v1」后变成 `MacBookAir9,1` / 另一个序列号 → 会破坏 iMessage/激活绑定。
+- 系统在 `MacBookPro15,4` / Serial `FVFYR8YBL40Y` 下安装激活，
+  套用「标准 OC-v1」后变成 `MacBookAir9,1` + 另一个序列号 → 破坏 iMessage/激活绑定。
 - ✅ 从 `.preStdOC` 备份恢复 MBP15,4 全套身份（机型/序列号/MLB/UUID）。
 
 ---
 
-## 6. FACP 双表崩溃（12-06 晚）★ 最严重的一次自我失误
+## 8. FACP 双表崩溃（12-06 晚）★ 最严重的一次自我失误
 
 ### 想做的事
 关机不断电的另一条线索：FACP `Flags` 的 **bit21 `LOW_POWER_S0_IDLE_CAPABLE` = 1**（Modern Standby/S0ix）。
 思路是「把 FACP 换成清掉 bit21 的副本」。
 
 ### 实际发生了什么
-用 **ACPI → Add** 加载自制 `FACP-nos0ix.aml`，结果：**苹果标 → 黑屏 → 自动重启**。
+用 **ACPI → Add** 加载自制 `FACP-nos0ix.aml`：**苹果标 → 黑屏 → 自动重启**。
 
 OC 日志实锤：
-
 ```
 OCA: Detected table FACP ... at 43FD7000 of 268 bytes at index 0
 OCA: Allocated new table FACP at 3C89A000
@@ -166,20 +322,20 @@ OCA: Inserted table FACP ... into ACPI at index 29
 OCA: Exposing XSDT table FACP at 43FD7000 ... index 0
 OCA: Exposing XSDT table FACP at 3C89A000 ... index 29
 ```
-
 **XSDT/RSDT 里同时存在两张 FACP** → 内核解析到矛盾平台表 → 早期崩溃。
 所有 kext 注入均 `Success`，日志止于内核接管之后，是典型「内核接管后崩」。
 
 ### 结论（永久铁律）
 **OC 的 ACPI `Add` 对 FACP 是「追加」不是「覆盖」。禁止用 ACPI Add 加载 FACP。**
-✅ 正确的做法是 **ACPI `Patch`**（对现有表做二进制补丁），见 §8 的关机四件套。
+✅ 正确做法是 **ACPI `Patch`**（对现有表做二进制补丁），见 §10 的关机四件套。
 
-> ⚠️ 配套教训：FACP `Flags` 的位序必须按 ACPI 规范逐位算。
+> ⚠️ 配套教训：FACP `Flags` 位序必须按 ACPI 规范逐位算。
 > `iasl` 反编译输出的字段列表顺序有偏移，直接照抄会把 bit20 当成 S0ix。
+> 这一节的教训与 §5.3 第 3 轮同源：**ACPI 表结构改动，优先用等长字节 patch，别重编译整表。**
 
 ---
 
-## 7. 保住修复进展：01:34 版 / 02:30 回归 / DSDT 逐字节复原（12-07 00~03）
+## 9. 保住修复进展：01:34 版 / 02:30 回归 / DSDT 逐字节复原（12-07 00~03）
 
 ### 时间线
 | 时间 | 事件 |
@@ -191,11 +347,11 @@ OCA: Exposing XSDT table FACP at 3C89A000 ... index 29
 ### 发现的两个新事实
 1. **电池不是固件问题，是我们自己改坏的**：原始固件 `CMB1._STA` 是
    `If(VBTT)/If(B1P)/Return 0x0F`（兜底恒启用，不依赖 BIOS 变量）；
-   某次改动把它写成 `If(Zero)/Return 0` → `_STA=0` → 设备不进 IORegistry。
+   某次改动写成 `If(Zero)/Return 0` → `_STA=0` → 设备不进 IORegistry。
    ✅ 全表 diff（78,491 行）确认设备数 201→201 无增减，语义改动仅 4 处。
 2. **触摸板才是真依赖 BIOS NVS**：四组 `TPD0._STA` 均为 `If((TPDT!=0)&&(I2CN&1))`，
    `I2CN` 取自 GNVS。算出精确地址：`SDS0-3 = 0x406B8413~16`、`TPDT = 0x406B8424`、
-   `TPDM = 0x406B8425`。⚠️ 该地址为独立推算，未在实机 OpenShell 逐字节复核。
+   `TPDM = 0x406B8425`。⚠️ 独立推算，未在实机 OpenShell 逐字节复核。
 
 ### DSDT 逐字节复原（可复用方法）
 原始 01:34 的 AML 被 02:32 覆盖，但完整 ASL 源码还在（`dsl` 表头写明
@@ -211,6 +367,7 @@ OCA: Exposing XSDT table FACP at 3C89A000 ... index 29
 AML 层把 `a0 1e 93 54 50 44 4d 00` 改为 `a0 1e 93 00 00 a3 a3 a3`
 （长度与 PkgLength 都不变），重算校验和 = **`0x02`**，与 dsl 表头吻合
 ⇒ 复原产物 `cb9220bedcd8789e` 即 01:34 版等价物。✅
+（同一个「等长替换保持 PkgLength」手法，与 §5.4 的 Noop 配平完全一致。）
 
 ### 同步卡点：Windows 主力机写不了 ESP
 三条路全部证伪：
@@ -219,7 +376,7 @@ AML 层把 `a0 1e 93 54 50 44 4d 00` 改为 `a0 1e 93 00 00 a3 a3 a3`
 3. 临时改 GPT 分区类型 GUID + 重算分区数组/头 CRC + 强制重枚举 → 仍 `err 5`（已逐字节还原）
 
 ⇒ 改用 **U 盘 + UEFI Shell（OpenShell）** 同步，绕过 Windows 的 ESP 写保护。
-✅ 方案可行；⚠️ `startup.nsh` 在该机 UEFI Shell 上首跑暴露出语法差异（见下），
+✅ 方案可行；⚠️ `startup.nsh` 在该机 UEFI Shell 首跑暴露语法差异（见下），
 最终以手动逐条 `cp` 完成同步。
 
 ### UEFI Shell 语法坑（该机实机验证）
@@ -235,6 +392,7 @@ AML 层把 `a0 1e 93 54 50 44 4d 00` 改为 `a0 1e 93 00 00 a3 a3 a3`
 ### 配置版本谱系（关键 sha256 前 16 位）
 | 版本 | config | DSDT | 说明 |
 |---|---|---|---|
+| v4 noopfix | — | `77faf900495c397a`（364851 B） | 12-05，HS09 移出 If，**转折点** |
 | 安全基线 | `292beade498d18e2`（37808 B） | `9cc2479b86b37687`（364851 B） | 12-06 20:28，能进桌面 |
 | 进展版 | `884fa24c58420fc8`（38053 B） | `cb9220bedcd8789e`（复原） | 12-07 01:34，电池+触摸板+关机 |
 | 卡死版 | `c9423910…`（38328 B） | `ca4f97593282f062`（363757 B） | 12-07 02:32，**勿用** |
@@ -242,58 +400,57 @@ AML 层把 `a0 1e 93 54 50 44 4d 00` 改为 `a0 1e 93 00 00 a3 a3 a3`
 
 ---
 
-## 8. 收尾到稳定（12-08 ~ 12-11）
+## 10. 收尾到稳定（12-08 ~ 12-11）
 
 | 日期 | 事项 | 结论 | 状态 |
 |---|---|---|---|
 | 12-08 | 有线网卡 ACPI 层屏蔽 `SSDT-GLANOFF` | `_SB.PC00.GLAN._STA=0` | ✅ |
+| 12-09 02:43~03:23 | **S3 睡眠排查定论**（详见下文专节） | 固件为 Modern Standby 机型，**S3 唤醒 = 整机复位重启**，固件级不可修 | ✅ 定论 |
 | 12-09 19:44 | DeviceProperties 毒药 `Pci(0x1f,0x6)` → `ffffffff` | 与 GLANOFF **双层缺一不可** | ✅ |
 | 12-09~10 | 界面卡死 / GPU hang / gpuRestart 风暴 | **WEX 内核 0.8.7 + 载荷 0.4.4 错配** → 升载荷 **0.4.6** | ✅ |
-| 12-09 02:43~03:23 | **S3 睡眠排查定论**（详见下文专节） | 固件为 Modern Standby 机型，**S3 唤醒 = 整机复位重启**，固件级不可修 | ✅ 定论 |
 | 12-11 | 有线网卡「插网线卡死」平反 + AMT 缺陷定论 | 卡死真凶是 WEX 错配；但 AMT/ME 占 PHY 权限 → IntelMausi `!registered` 半死态 → **拖住关机** | ✅ |
 | 12-11 | 换内置 NVMe（WDC SN530）+ NVMeFix | 深度睡眠唤醒问题随 USB→NVMe 迁移自动消失 | ✅ |
 
-### S3 睡眠排查定论（12-09 02:43~03:23，深夜自主排查全记录）
+### S3 睡眠排查定论（12-09 02:43~03:23）
 
-**现象**：系统里手动点击睡眠后机器「彻底睡死」（电源灯呼吸闪烁 = 确实进入 S3），但屏幕
-点不亮；再按电源键，机器「卡一下」后直接进入 OC 引导界面——不是唤醒，是**复位重启**。
+**现象**：手动点击睡眠后机器「彻底睡死」（电源灯呼吸闪烁 = 确实进入 S3），屏幕点不亮；
+再按电源键，机器「卡一下」后直接进 OC 引导界面——不是唤醒，是**复位重启**。
 
 **取证链**（pmset + 睡眠日志 + FADT/DSDT 解析）：
 
 | 证据 | 内容 |
 |---|---|
-| 睡眠日志（02:37:47 那次） | `Entering Sleep state due to 'Software Sleep pid=162'` → 28s 后 `PM Client Acks [com.apple.apsd timed out(28006 ms)]` → **`Failure during sleep: 0x0000001F : EFI/Bootrom Failure after last point of entry to sleep`** |
+| 睡眠日志（02:37:47） | `Entering Sleep state due to 'Software Sleep pid=162'` → 28s 后 `PM Client Acks [com.apple.apsd timed out(28006 ms)]` → **`Failure during sleep: 0x0000001F : EFI/Bootrom Failure after last point of entry to sleep`** |
 | 复位实锤 | `kern.boottime` 与失败时间戳**同一秒**（02:39:11）；`last` 显示 02:39 是 reboot 且**前面没有 shutdown 记录** |
-| 从未唤醒过 | 12 次开机的 `Sleep/Wakes since boot` 全部为 **0**——装机至今**一次都没成功唤醒** |
-| sleepimage | `/var/vm/sleepimage` 时间戳正是 02:39（睡眠失败那一刻），说明内存镜像已写盘（当时 `hibernatemode=3`），随后固件层复位 |
-| FADT（OEMID=FUJ, Rev 6.1） | **Flags bit21 `LOW_POWER_S0_IDLE_CAPABLE=True`**（固件按 S0ix 现代待机设计）；`Preferred_PM_Profile=2`（Mobile）；传统 `PM1a_CNT=0`，只有 64 位 `X_PM1a_CNT`=SystemIO 0x1804 |
+| 从未唤醒过 | 12 次开机的 `Sleep/Wakes since boot` 全部为 **0** |
+| sleepimage | `/var/vm/sleepimage` 时间戳正是 02:39，说明内存镜像已写盘（当时 `hibernatemode=3`），随后固件层复位 |
+| FADT（OEMID=FUJ, Rev 6.1） | **Flags bit21 `LOW_POWER_S0_IDLE_CAPABLE=True`**（固件按 S0ix 设计）；`Preferred_PM_Profile=2`；传统 `PM1a_CNT=0`，只有 64 位 `X_PM1a_CNT`=SystemIO 0x1804 |
 | DSDT | `_S3_` 对象存在（`SS3_`=1，SLP_TYPa=5）——固件**声明**支持 S3 |
 
-**结论（固件级）**：固件**声明**支持 S3，但实际**没有可用的 S3 resume 实现**——macOS 写
+**结论（固件级）**：固件**声明**支持 S3，但没有可用的 S3 resume 实现——macOS 写
 SLP_TYP=5 进 PM1a_CNT 后，固件不跳回 FACS 的 `FirmwareWakingVector`，而是整机复位。
-macOS 不支持 S0ix，两头落空。**这台 U9311 无法实现传统睡眠（合盖秒醒），是固件级硬限制。**
+macOS 不支持 S0ix，两头落空。**本机无法实现传统睡眠，是固件级硬限制。**
 
-**同平台交叉验证**（证明是 TGL 平台通病，不是本机个案）：
-- Reddit：Acer Swift 3 SF314-511（TGL i7-1165G7 + Iris Xe + WhateverXe 0.8.2 + Sequoia 15.8.1）报**一字不差**的同一错误 `0x0000001F : EFI/Bootrom Failure`，楼主结论「OEM Insyde/Phoenix BIOS on this Intel Evo model appears to lack working S3 resume support entirely」；试遍 DisableRtcChecksum、hibernatemode 0、清 SSDT、S0ixStandby，S3 唤醒仍然重启
-- 远景论坛：Dell Latitude 5320（TGL）——「睡眠现有两种：1. 只关闭屏幕其他还在运行（默认）；2. 睡眠全部关闭，但唤醒变成重启」
+**同平台交叉验证**（证明是 TGL 平台通病）：
+- Reddit：Acer Swift 3 SF314-511（TGL i7-1165G7 + Iris Xe + WhateverXe 0.8.2 + Sequoia 15.8.1）
+  报**一字不差**的 `0x0000001F : EFI/Bootrom Failure`；楼主结论「OEM Insyde/Phoenix BIOS
+  on this Intel Evo model appears to lack working S3 resume support entirely」。
+- 远景论坛：Dell Latitude 5320（TGL）——「睡眠全部关闭，但唤醒变成重启」。
 
-**修正一个旧结论**：「WXE 显卡休眠没法驱动」的判断**不准确**——实测 Metal 设备功能正常、
-`setGPURole` 失败 0 次，且失败发生在 `after last point of entry to sleep`（EFI 阶段，此时
-显卡驱动早已卸载），GPU 与复位**无因果**。config 里两条 FACP 补丁（清 bit21、清
-SLEEP_CONTROL GAS）方向正确，正是在硬碰这个问题。
+**修正一个旧结论**：「WEX 显卡休眠没法驱动」**不准确**——实测 Metal 设备功能正常、
+`setGPURole` 失败 0 次，且失败发生在 `after last point of entry to sleep`（EFI 阶段，
+此时显卡驱动早已卸载），GPU 与复位**无因果**。config 里两条 FACP 补丁（清 bit21、
+清 SLEEP_CONTROL GAS）方向正确，正是在硬碰这个问题。
 
-**受影响范围**：手动睡眠/合盖睡眠均不可用（睡眠=重启）；屏幕关闭正常（`displaysleep`，
-关屏 ≠ 睡眠，两套独立计时器）；S4 休眠方案脚本曾备好（`sleep_s4_hibernate_apply.sh`，
-合盖写盘关机、开盖恢复会话但耗时数十秒）但用户明确**不再折腾**；替代方案为 pmset
-禁自动睡眠（`sleep 0`）+ 需要时手动关机。
+**受影响范围**：手动睡眠 / 合盖睡眠均不可用；屏幕关闭正常（`displaysleep`，关屏 ≠ 睡眠）；
+S4 休眠脚本曾备好（`sleep_s4_hibernate_apply.sh`）但用户明确**不再折腾**；
+替代方案为 `pmset` 禁自动睡眠 + 需要时手动关机。
 
-**遗留风险（当时记录）**：`disablesleep` 未设 1 时**合盖仍会触发睡眠→变重启**，存在
-「合盖入包 → 复位重启 → OC 菜单停 30s（Timeout=30）→ 自动进系统 → 包内全速运行发热」
-甚至重启循环耗干电池的风险。是否已设 `pmset -a disablesleep 1`：**待补充**（12-09 会话
-记录了建议但未见执行确认）。
+**遗留风险**：`disablesleep` 未设 1 时**合盖仍会触发睡眠 → 变重启**，存在
+「合盖入包 → 复位重启 → OC 菜单停 30s → 自动进系统 → 包内全速运行发热」的风险。
+是否已设 `pmset -a disablesleep 1`：**待补充**。
 
 ### 关机「四件套」（缺一不可）
-
 `FACP GAS 清零 + bit21 清除`（ACPI Patch）+ `SSDT-S5USB2` + `SSDT-GPRW`
 **外加** `GLANOFF + 毒药`（避免半死 IntelMausi 拖住关机流程）✅
 
@@ -306,25 +463,29 @@ SLEEP_CONTROL GAS）方向正确，正是在硬碰这个问题。
 
 ---
 
-## 9. 仍属不确定 / 未验证
+## 11. 仍属不确定 / 未验证
 
 | 项 | 说明 |
 |---|---|
-| AirDrop | ⚠️ **调研结论与本机实测不一致**。上游资料称 ForbiddenItlwm + BTLEAdvFixup 在 AX201 上双向 AirDrop 成功，但本机实测不可用（README 记为 ❌）。以实机为准。 |
+| AirDrop | ⚠️ **调研结论与本机实测不一致**。上游资料称 ForbiddenItlwm + BTLEAdvFixup 在 AX201 上双向 AirDrop 成功，本机实测不可用（README 记为 ❌）。以实机为准。 |
 | 蓝牙 NVRAM 变量 | ⚠️ `bluetoothExternalDongleFailed` / `bluetoothInternalControllerInfo` 方案来自上游 8265 实测，本机**未作为最终方案采用**（最终走 ForbiddenItlwm + BTLEAdvFixup）。 |
 | 触摸板 NVS 地址 | ⚠️ `SDS0-3/TPDT/TPDM` 地址由 GNVS Field 布局独立推算，未做 OpenShell 逐字节复核。最终方案（SSDT-TPAD3）绕开了该依赖。 |
-| `startup.nsh` 自动同步 | ⚠️ 未在该机 UEFI Shell 上完整跑通（语法差异见 §7），最终以手动 `cp` 落地。 |
+| `startup.nsh` 自动同步 | ⚠️ 未在该机 UEFI Shell 完整跑通（语法差异见 §9），最终以手动 `cp` 落地。 |
 | WWAN EM7430 / 指纹 NB-2033-U | 有硬件、有存档资料（EM7430 含 Cellular pkg 与源码），**未实装**。 |
 | 接力 / Handoff | 需真实 SMBIOS 三码（仓库三码为占位符），未验证。 |
-| S3 睡眠（固件级，12-09 定论） | 固件按 S0ix 设计，S3 唤醒 = 整机复位（`0x0000001F EFI/Bootrom Failure`）。传统睡眠/合盖睡眠不可用，**勿再当作配置问题排查**。替代方案：永不自动睡眠 + 手动关机。`pmset disablesleep 1` 是否已设：待补充。 |
-| S4 休眠方案 | 12-09 曾备好脚本（合盖写盘关机、开盖恢复会话）但用户明确放弃；**未实装验证**。 |
+| 11-17 ~ 12-04 空档 | ⚠️ 无工作记录。推断为「判定天花板后暂停」，未证实。 |
+| S3 睡眠（固件级） | 固件按 S0ix 设计，S3 唤醒 = 整机复位（`0x0000001F`）。**勿再当作配置问题排查**。`pmset disablesleep 1` 是否已设：待补充。 |
+| S4 休眠方案 | 12-09 备好脚本但用户明确放弃；**未实装验证**。 |
 
 ---
 
-## 10. 复用建议
+## 12. 复用建议
 
-1. **先看本文 §0 总览定位阶段**，再看 README 对应章节取最终配置。
-2. 遇到「卡一半 / 界面 freeze」先查 WEX 内核与载荷版本配对（§8）。
-3. 遇到「关机不下电」先确认 GLAN 是否在屏蔽态、IntelMausi 是否半死（§8）。
-4. 改 ACPI 前必读 §6（FACP 禁 Add）与 §5②（名字补丁必须带 opcode）。
-5. 任何「固件缺陷」结论，**先 diff 原始表与在用表**——电池那次差点被误判成固件问题。
+1. **先看 §0 总览定位阶段**，再看 README 取最终配置。
+2. **卡在 `cpus` / `pci` / `CoreAnalyticsHub` 且日志有 `dswload-*` + `AE_NOT_FOUND` + 多表失败**
+   → 直接读 §5，先查「模块级 `If` 内的设备 + 无条件 `Scope` 引用」，别再换 kext。
+3. 遇到「卡一半 / 界面 freeze」且 ACPI 已干净 → 查 WEX 内核与载荷配对（§10）。
+4. 遇到「关机不下电」→ 先确认 GLAN 是否屏蔽、IntelMausi 是否半死（§10）。
+5. 改 ACPI 前必读 §8（FACP 禁 Add）与 §7②（名字补丁必须带 opcode）；
+   能用等长字节 patch 就不要重编译整表（§5.3 第 3 轮、§9 复原法同源）。
+6. 任何「固件缺陷」结论，**先 diff 原始表与在用表**——电池那次差点被误判成固件问题。
