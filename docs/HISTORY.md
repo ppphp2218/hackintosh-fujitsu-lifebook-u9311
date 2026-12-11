@@ -109,6 +109,18 @@ CoreAnalyticsHub start completed ──io=0xff──▶ cpus ──▶ PCI (buil
 2. `-wex-tgl-edp-keep` 保持 TGL eDP 连接，避免背光初始化时内屏被断开；
 3. `-allow3d -disablegfxfirmware`（TGL 必需）。✅
 
+### 同期排除的外部因素（11-15 ~ 11-16）
+
+| 手段 | 结果 | 作用 |
+|---|---|---|
+| **Ubuntu Live USB 取证** | PCI 设备树、CPU 拓扑、MMIO 全部正常 | ✅ 排除硬件故障，锁定「问题在 ACPI 表/固件交互」 |
+| GFX0 隔离测试（禁用显卡相关注入） | 卡点不变 | ✅ 证明卡点在显卡驱动之前（与 19 号文档结论一致） |
+| **VDDE 显示电压 Bug**（`IgfxSsdt` 分支） | 用 ACPI Patch `935644444501 → …02` 关掉 VDDE 处理（ArchWiki 富士通 U9311 已知问题） | ✅ 保留进最终配置 |
+| 串口内核调试（24 号方案） | 本机无可用串口输出 | ❌ 取证手段不可用，只能靠逐帧 OCR |
+
+> 「Ubuntu 能跑」这一条很关键：它把「硬件坏」彻底排除，也解释了为什么后来
+> 所有线索都指向 DSDT/ACPI 内容——与 §5 的结论闭环。
+
 ### 走过的弯路（❌ 勿再试）
 - **以为安装器必须有显卡加速**：OC 无法向 System KC 注入显卡栈，但**安装器无加速也能显示界面**。
   这条错误推论曾推出「必须外部铺盘」的错误结论，浪费大量时间。
@@ -450,6 +462,18 @@ S4 休眠脚本曾备好（`sleep_s4_hibernate_apply.sh`）但用户明确**不�
 「合盖入包 → 复位重启 → OC 菜单停 30s → 自动进系统 → 包内全速运行发热」的风险。
 是否已设 `pmset -a disablesleep 1`：**待补充**。
 
+### 声卡 / 无线栈的最终落点（12-06 ~ 12-08）
+
+| 部件 | 早期状态 | 最终方案 | 依据 |
+|---|---|---|---|
+| 扬声器 / 耳机 | 无输出设备，`Audio: Devices` 为空 | **alcid=3** + `alcverbs=1`；历史坑：某 layout 把 Mic.MuteGPIO 绑到 disabled AUX 引脚 | 12-06 二轮体检 + 39 号结论 |
+| 麦克风（SST DMIC） | 无输入 | **IntelSSTDMIC 1.0.4** + `-sstdmiclayout=1` | 漏了这个参数就「麦克风无声」，最易漏 |
+| WiFi | itlwm + HeliPort（无 AWDL） | **ForbiddenItlwm 0.5.1**（三选一，与 itlwm/AirportItlwm 互斥） | 12-08 部署 |
+| 蓝牙 | `Address: NULL / State: Off / Chipset: BCM_4350C2`（原生 BlueTool 误接管） | IntelBluetoothFirmware 2.5.4 + BlueToolFixup 2.7.3 + **BTLEAdvFixup** + `-btleadv` | 12-08 部署 |
+
+> 蓝牙那条 `BCM_4350C2` 是最容易被误判的：它不是「装了苹果芯片」，而是
+> `bluetoothd` 拿不到控制器信息时的兜底显示。换 ForbiddenItlwm 栈后自愈。
+
 ### 关机「四件套」（缺一不可）
 `FACP GAS 清零 + bit21 清除`（ACPI Patch）+ `SSDT-S5USB2` + `SSDT-GPRW`
 **外加** `GLANOFF + 毒药`（避免半死 IntelMausi 拖住关机流程）✅
@@ -489,3 +513,7 @@ S4 休眠脚本曾备好（`sleep_s4_hibernate_apply.sh`）但用户明确**不�
 5. 改 ACPI 前必读 §8（FACP 禁 Add）与 §7②（名字补丁必须带 opcode）；
    能用等长字节 patch 就不要重编译整表（§5.3 第 3 轮、§9 复原法同源）。
 6. 任何「固件缺陷」结论，**先 diff 原始表与在用表**——电池那次差点被误判成固件问题。
+7. **工具版本要对齐**：`ocvalidate` 必须用 **1.0.5** 版（`oc_pkg_main` 下的 1.0.8 会对
+   1.0.5 的 config 误报 3 个 `Missing key HideVerbose`）；`iasl` 新版反编译出的 ASL+ 语法
+   老版编不回去（会报大量 6126 syntax error），所以「用字节 patch 代替重编译」既是规避
+   ACPICA 兼容风险，也是绕开工具版本限制。
