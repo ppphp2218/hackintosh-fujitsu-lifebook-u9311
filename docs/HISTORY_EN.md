@@ -24,6 +24,7 @@
 | 7 | 12-06 evening | Fix FACP S0ix alongside | Apple logo → black screen → reboot | **Loading FACP via ACPI Add = dual-table crash** | ❌ approach voided |
 | 8 | 12-07 00~03 | Preserve the fixes | Froze after redoing SSDTs | Byte-for-byte DSDT restoration + ESP write protection | ✅ |
 | 9 | 12-08 ~ 12-11 | Stable operation | GPU hang, wired NIC, no power-off on shutdown, S3 sleep | Payload pairing, GLAN two-layer shield, AMT conclusion, S3 = firmware-level unavailable | ✅ |
+| 10 | 12-11 | WWAN EM7430 cellular working | User-space stack (no EFI/kext changes) | [em7430-macos-cellular](https://github.com/ppphp2218/em7430-macos-cellular): MBIM/NCM data + SMS | ✅ |
 
 > **Causality in one line**: the "stuck halfway" throughout November was neither graphics nor
 > kext count — it was **the stock DSDT aborting its own load**; only after the 12-05 DSDT fix
@@ -587,13 +588,18 @@ risk control. See [TROUBLESHOOTING §14](TROUBLESHOOTING_EN.md).
 
 ## 11. Still Uncertain / Unverified
 
+> **Update 2026-12-11**: the EM7430 WWAN entry has been removed from this section — it is now
+> implemented and verified through the separate project
+> [em7430-macos-cellular](https://github.com/ppphp2218/em7430-macos-cellular) (user-space
+> MBIM/NCM data link + SMS, no EFI/kext changes; WWAN must be enabled in BIOS).
+
 | Item | Notes |
 |---|---|
 | AirDrop | ⚠️ **Research findings disagree with local testing**. Upstream reports say ForbiddenItlwm + BTLEAdvFixup achieved two-way AirDrop on AX201; local testing says unavailable (README marks ❌). Trust real hardware. |
 | Bluetooth NVRAM variables | ⚠️ The `bluetoothExternalDongleFailed` / `bluetoothInternalControllerInfo` scheme comes from upstream 8265 testing; **not adopted as the final solution on this machine** (final route: ForbiddenItlwm + BTLEAdvFixup). |
 | Touchpad NVS addresses | ⚠️ `SDS0-3/TPDT/TPDM` addresses independently derived from GNVS Field layout, no byte-by-byte OpenShell verification. Final solution (SSDT-TPAD3) bypasses the dependency. |
 | `startup.nsh` auto-sync | ⚠️ Never fully ran on this machine's UEFI Shell (syntax differences in §9); final implementation used manual `cp`. |
-| WWAN EM7430 / fingerprint NB-2033-U | Hardware present and archived material (EM7430 includes Cellular pkg and source), **not installed**. |
+| Fingerprint NB-2033-U | No macOS driver, still non-functional (hardware present only; it was previously logged together with EM7430, which now has its own working user-space stack — see the note at the top of this section). |
 | Handoff | Requires genuine SMBIOS identifiers (repo's are placeholders), unverified. |
 | 11-17 ~ 12-04 gap | ⚠️ No work records. Inferred "paused after judging it a ceiling", unconfirmed. |
 | S3 sleep (firmware level) | Firmware designed for S0ix, S3 wake = full reset (`0x0000001F`). **Do not keep treating as a config problem.** `pmset disablesleep 1` is **not set** (user chose to keep status quo), so lid-close still sleeps→reboots. |

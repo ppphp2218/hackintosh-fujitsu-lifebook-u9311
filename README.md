@@ -15,6 +15,7 @@
 | **English** | [README_EN](README_EN.md) · [HISTORY_EN](docs/HISTORY_EN.md) · [TROUBLESHOOTING_EN](docs/TROUBLESHOOTING_EN.md) · [SECURITY_EN](docs/SECURITY_EN.md) |
 | [docs/checksums-manifest.txt](docs/checksums-manifest.txt) | EFI 全量文件 sha256 清单 |
 | [scripts/glan-monitor.sh](scripts/glan-monitor.sh) | 有线网卡 / AMT / 关机状态监测脚本 |
+| [EM7430 蜂窝驱动（独立项目）](https://github.com/ppphp2218/em7430-macos-cellular) | WWAN 上网 + 短信的用户态驱动栈（✅ 已实装可用，不涉及 EFI/kext） |
 
 > 建议先读 HISTORY 定位自己卡在哪个阶段，再按本 README 的最终配置落地。
 
@@ -41,7 +42,7 @@
 | 触摸板 | Synaptics SYNP1F1 精准触摸板 @ I2C3 0x2C + 指点杆（同设备 Report ID 2） |
 | 音频 | Realtek codec（alcid=3）+ Intel SST DMIC 麦克风 |
 | 摄像头 | Chicony FJ Camera（SunplusIT） |
-| WWAN | Sierra Wireless EM7430（未驱动，仅硬件在） |
+| WWAN | Sierra Wireless EM7430（✅ 用户态蜂窝驱动已实装：上网 + 短信，见 [em7430-macos-cellular](https://github.com/ppphp2218/em7430-macos-cellular)） |
 | 指纹 | NEXT Biometrics NB-2033-U（macOS 下无驱动，不工作） |
 | BIOS | InsydeH2O 2.47 |
 
@@ -56,6 +57,7 @@ Failure after last point of entry to sleep`，12 次开机 `Sleep/Wakes since bo
 排查**；替代方案：pmset 永不自动睡眠（`sleep 0`、关屏独立可用），合盖请直接关机。详见
 [docs/HISTORY.md §10](docs/HISTORY.md)。
 ✅ 电池电量・✅ 关机（前提：网卡双层屏蔽在位，见 ⛔ 节）・✅ NVMe TRIM
+✅ WWAN EM7430 蜂窝上网 + 短信（用户态方案，详见下方专节）
 
 ❌ 有线网卡 I219-V —— **必须屏蔽（固件层铁律，2026-12-11 实验证实）**：这台机器的
 AMT/ME 有问题且 BIOS 无法关闭，永久占用 PHY 侧带权限 → IntelMausi 只能半死态加载
@@ -64,8 +66,9 @@ AMT/ME 有问题且 BIOS 无法关闭，永久占用 PHY 侧带权限 → IntelM
 [⛔ 有线网卡 + AMT + 关机不下电](#-有线网卡不可用--amt-固件缺陷--关机不下电u9311f--fmvu3403-固件层铁律)
 一节。有线网需求用 USB 转接，日常走 WiFi。
 
-未通过/未验证：➖ 深度睡眠唤醒时 WWAN/指纹 无驱动；➖ AirDrop（ForbiddenItlwm 不支持）；
-➖ 接力/Handoff（需真实 SMBIOS 三码）；➖ WWAN EM7430 Cellular（有 Cellular-2.6.2.pkg 与源码存档，未实装）
+未通过/未验证：➖ 深度睡眠唤醒后的 WWAN/指纹（S3 固件级不可用，见上）；
+➖ AirDrop（ForbiddenItlwm 不支持）；➖ 接力/Handoff（需真实 SMBIOS 三码）；
+➖ 指纹 NB-2033-U（macOS 下无驱动）。WWAN EM7430 蜂窝已可用，见下方专节。
 
 ✅ Apple ID / iCloud 登录 —— **配置无问题，2026-12-09 已解决**：先在大陆出口 IP（7890
 代理关闭）下登录/注册失败（App Store `-7048`、注册卡在"发邮件验证码 try again later"），
@@ -73,6 +76,22 @@ AMT/ME 有问题且 BIOS 无法关闭，永久占用 PHY 侧带权限 → IntelM
 成功、adi.pb 有效）、GPU/WebView（Metal 可用、`setGPURole` 失败 0 次）、三码自洽、
 MITM/第三方根证书等所有 EFI 侧因素。**结论：这是 Apple 对大陆 IP 的风控，不是黑苹果配置问题——
 遇到登录失败先查出口 IP，别改 config/kext/GPU。** 详见 [docs/TROUBLESHOOTING.md §⑭](docs/TROUBLESHOOTING.md)。
+
+## WWAN EM7430 蜂窝网络（✅ 用户态方案已可用）
+
+EM7430 已通过独立项目 **[em7430-macos-cellular](https://github.com/ppphp2218/em7430-macos-cellular)**
+实现 macOS 下可用：USB 枚举后经 libusb 走 MBIM/NCM 建链，创建 utun 接口并下发路由/DNS；
+菜单栏 App 一键连接/断开，显示运营商、信号、APN、IP；并支持 SIM 短信读取、发送、通知
+与导出。实测 SIM 为中国联通（APN `3gnet`），模组 USB ID `1199:9077`（DOCOMO PRI 固件）。
+
+- **前提**：BIOS 中 WWAN 必须启用、SIM 卡已激活；**不需要改 EFI / kext / boot-args**。
+- **安装**：见项目 README（`./build.sh` → `sudo -E ./install-gui.sh`）；卸载用
+  `sudo -E ./install-gui.sh --uninstall`，不触碰 ESP。
+- **路由模式**：`keep`（默认，不影响 Wi-Fi）/ `override`（接管默认路由）/ `standby`
+  （Wi-Fi 断开自动接管）/ `net:CIDR`（指定网段走蜂窝）。
+- **边界**：这是**用户态驱动栈**，不会出现在「系统设置 → 网络」服务列表（非 Apple 原生
+  WWAN 驱动，不做 CoreTelephony 集成），创建 utun 需 root。本机 S3 固件级不可用，
+  睡眠/重启后需重新连接蜂窝链路。
 
 ## 当前 boot-args（每个都有存在意义，别乱删）
 

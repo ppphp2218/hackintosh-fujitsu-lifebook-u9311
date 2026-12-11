@@ -15,6 +15,7 @@
 | [docs/SECURITY_EN.md](docs/SECURITY_EN.md) | Security notes |
 | [docs/checksums-manifest.txt](docs/checksums-manifest.txt) | Full SHA-256 manifest of all EFI files |
 | [scripts/glan-monitor.sh](scripts/glan-monitor.sh) | Wired LAN / AMT / shutdown-state monitor script |
+| [EM7430 cellular driver (separate project)](https://github.com/ppphp2218/em7430-macos-cellular) | User-space WWAN data + SMS stack (✅ working, no EFI/kext changes) |
 
 > Read HISTORY first to locate which stage you are stuck at, then apply the final
 > configuration in this README.
@@ -42,7 +43,7 @@
 | Touchpad | Synaptics SYNP1F1 precision touchpad @ I2C3 0x2C + pointing stick (same device, Report ID 2) |
 | Audio | Realtek codec (alcid=3) + Intel SST DMIC microphone |
 | Camera | Chicony FJ Camera (SunplusIT) |
-| WWAN | Sierra Wireless EM7430 (undriven, hardware present only) |
+| WWAN | Sierra Wireless EM7430 (✅ user-space cellular driver installed: data + SMS, see [em7430-macos-cellular](https://github.com/ppphp2218/em7430-macos-cellular)) |
 | Fingerprint | NEXT Biometrics NB-2033-U (no macOS driver, non-functional) |
 | BIOS | InsydeH2O 2.47 |
 
@@ -58,6 +59,7 @@ since boot` = 0 on all 12 boots). Same-symptom reports on Acer Swift 3 / Dell La
 workaround: `pmset` never auto-sleeps (`sleep 0`, screen-off works independently), shut down
 when closing the lid. See [docs/HISTORY_EN.md §10](docs/HISTORY_EN.md).
 ✅ Battery level ・✅ Shutdown (only with the two-layer LAN shielding in place, see ⛔ section) ・✅ NVMe TRIM
+✅ WWAN EM7430 cellular data + SMS (user-space solution, see dedicated section below)
 
 ❌ Wired Ethernet I219-V — **must be shielded (firmware-level hard rule, confirmed 2026-12-11)**:
 this machine's AMT/ME is broken and cannot be disabled in BIOS, permanently holding PHY sideband
@@ -67,9 +69,10 @@ shutdown now powers off cleanly. Full causal chain and trigger conditions are in
 [⛔ Wired Ethernet + AMT + shutdown power-off](#-wired-ethernet-unavailable--amt-firmware-defect--shutdown-power-off-failure-u9311f--fmvu3403-firmware-level-hard-limit)
 section. Use a USB adapter for wired networking; WiFi is the daily path.
 
-Not passing / unverified: ➖ WWAN and fingerprint after deep-sleep wake (no drivers); ➖ AirDrop
-(not supported by ForbiddenItlwm); ➖ Handoff (requires genuine SMBIOS identity); ➖ WWAN EM7430
-Cellular (Cellular-2.6.2.pkg and source archived, not installed)
+Not passing / unverified: ➖ WWAN and fingerprint after deep-sleep wake (S3 is unavailable at
+firmware level, see above); ➖ AirDrop (not supported by ForbiddenItlwm); ➖ Handoff (requires
+genuine SMBIOS identity); ➖ Fingerprint NB-2033-U (no macOS driver). WWAN EM7430 cellular is
+working — see the dedicated section below.
 
 ✅ Apple ID / iCloud sign-in — **configuration is fine, resolved 2026-12-09**: sign-in/registration
 failed while on a mainland-China egress IP (7890 proxy off) — App Store `-7048`, registration stuck
@@ -79,6 +82,25 @@ The investigation ruled out device attestation (`SignAndAttestation`/`FetchAttes
 consistency, MITM/third-party root certificates — every EFI-side factor. **Conclusion: this is
 Apple's risk control against mainland IPs, not a hackintosh config issue — check egress IP first,
 do not touch config/kext/GPU.** See [docs/TROUBLESHOOTING_EN.md §14](docs/TROUBLESHOOTING_EN.md).
+
+## WWAN EM7430 Cellular (✅ working via user-space stack)
+
+The EM7430 works on macOS through the separate project
+**[em7430-macos-cellular](https://github.com/ppphp2218/em7430-macos-cellular)**: after USB
+enumeration, a libusb-based MBIM/NCM engine brings up a utun interface and installs routes/DNS.
+A menu-bar app connects/disconnects with one click and shows operator, signal, APN and IP;
+SIM SMS reading, sending, notifications and export are also supported. Tested SIM: China Unicom
+(APN `3gnet`); modem USB ID `1199:9077` (DOCOMO PRI firmware).
+
+- **Prerequisites**: WWAN enabled in BIOS and an active SIM; **no EFI / kext / boot-args changes**.
+- **Install**: see the project README (`./build.sh` → `sudo -E ./install-gui.sh`); uninstall with
+  `sudo -E ./install-gui.sh --uninstall`, which does not touch the ESP.
+- **Routing modes**: `keep` (default, leaves Wi-Fi alone) / `override` (takes over the default
+  route) / `standby` (takes over when Wi-Fi drops) / `net:CIDR` (selected networks only).
+- **Limitations**: this is a **user-space stack** — it does not appear in System Settings › Network
+  (not an Apple-native WWAN driver, no CoreTelephony integration) and needs root to create utun.
+  On this machine S3 is unavailable at firmware level; reconnect the cellular link after
+  sleep/reboot.
 
 ## Current boot-args (each has a purpose — do not delete)
 

@@ -18,7 +18,7 @@
 | 7 | SSDT-UsbCTabl 里固件把 PCI0 写错成 PC00 | ACPI Patch 50434930→50433030 |
 | 8 | IgfxSsdt VDDE 分支 bug（ArchWiki 已知） | ACPI Patch 935644444501→…02 |
 
-## 12 类症状速查
+## 15 类症状速查
 
 **⓪ 插网线卡死 + 关机不下电（I219-V 终局结论：必须屏蔽，2026-12-11 全闭环）**：
 有线网卡 I219-V 曾被**两层**手段屏蔽：① SSDT-GLANOFF.aml（12-08，ACPI 层 `_STA=0`）
@@ -82,6 +82,14 @@ Swift 3 / Dell Latitude 5320（TGL）同样症状。**勿再当配置问题排�
 三码自洽、时间准、无 MITM/第三方根证书、Metal 正常、`setGPURole` 失败 0 次），
 **不是配置/GPU/显卡驱动问题**。修复：启用干净稳定的非大陆出口（系统级/TUN 全局代理，
 不能只代理浏览器，否则 akd 仍走直连），确认 `curl ifconfig.me` 不再是大陆 IP 后重试即可。
+
+**⑮ WWAN EM7430 蜂窝：macOS「网络」里看不到、以前只能当没驱动（2026-12-11 已解决）**：
+不是 EFI/kext 问题——用独立项目 **[em7430-macos-cellular](https://github.com/ppphp2218/em7430-macos-cellular)**
+的用户态驱动栈：确认 BIOS 已启用 WWAN、SIM 已激活 → 按项目 README 构建/安装
+（`./build.sh` → `sudo -E ./install-gui.sh`）→ 菜单栏 App 连接蜂窝，走 MBIM/NCM 建 utun +
+路由/DNS；支持短信收发与通知。默认 `keep` 模式不影响 Wi-Fi，需要接管默认路由用
+`override` 或 `standby`。注意：这是用户态方案，**不会出现在系统设置的网络服务列表**；
+S3 固件级不可用，睡眠/重启后需重连。卸载：`sudo -E ./install-gui.sh --uninstall`（不动 ESP）。
 
 ## 版本错配深挖（ADR 级结论）
 

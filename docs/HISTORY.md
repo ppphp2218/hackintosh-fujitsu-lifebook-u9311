@@ -22,6 +22,7 @@
 | 7 | 12-06 晚 | 一并修 FACP S0ix | 苹果标 → 黑屏 → 重启 | **ACPI Add 加载 FACP = 双表崩溃** | ❌ 方案作废 |
 | 8 | 12-07 00~03 | 保住修复进展 | 重做 SSDT 后卡死 | DSDT 逐字节复原 + ESP 写保护 | ✅ |
 | 9 | 12-08 ~ 12-11 | 稳定运行 | GPU hang、有线网卡、关机不下电、S3 睡眠 | 载荷配对、GLAN 双层屏蔽、AMT 定论、S3 = 固件级不可用 | ✅ |
+| 10 | 12-11 | WWAN EM7430 蜂窝可用 | 用户态驱动栈（不动 EFI/kext） | [em7430-macos-cellular](https://github.com/ppphp2218/em7430-macos-cellular)：MBIM/NCM 上网 + 短信 | ✅ |
 
 > **一句话因果**：11 月一直「卡一半」，不是显卡、不是 kext 数量，而是**原厂 DSDT 自身加载中止**；
 > 12-05 修好 DSDT 后系统才能起来，后面所有硬件修复才有意义。
@@ -512,13 +513,17 @@ S4 休眠脚本曾备好（`sleep_s4_hibernate_apply.sh`）但用户明确**不�
 
 ## 11. 仍属不确定 / 未验证
 
+> **2026-12-11 更新**：EM7430 蜂窝已从本节移除——现由独立项目
+> [em7430-macos-cellular](https://github.com/ppphp2218/em7430-macos-cellular) 实装并验证可用
+> （用户态 MBIM/NCM 数据链路 + 短信，无需改 EFI/kext；BIOS 需启用 WWAN）。
+
 | 项 | 说明 |
 |---|---|
 | AirDrop | ⚠️ **调研结论与本机实测不一致**。上游资料称 ForbiddenItlwm + BTLEAdvFixup 在 AX201 上双向 AirDrop 成功，本机实测不可用（README 记为 ❌）。以实机为准。 |
 | 蓝牙 NVRAM 变量 | ⚠️ `bluetoothExternalDongleFailed` / `bluetoothInternalControllerInfo` 方案来自上游 8265 实测，本机**未作为最终方案采用**（最终走 ForbiddenItlwm + BTLEAdvFixup）。 |
 | 触摸板 NVS 地址 | ⚠️ `SDS0-3/TPDT/TPDM` 地址由 GNVS Field 布局独立推算，未做 OpenShell 逐字节复核。最终方案（SSDT-TPAD3）绕开了该依赖。 |
 | `startup.nsh` 自动同步 | ⚠️ 未在该机 UEFI Shell 完整跑通（语法差异见 §9），最终以手动 `cp` 落地。 |
-| WWAN EM7430 / 指纹 NB-2033-U | 有硬件、有存档资料（EM7430 含 Cellular pkg 与源码），**未实装**。 |
+| 指纹 NB-2033-U | macOS 下无驱动，仍不可用（仅硬件在；原先与 EM7430 合并记录，后者已单独实装可用，见本节开头）。 |
 | 接力 / Handoff | 需真实 SMBIOS 三码（仓库三码为占位符），未验证。 |
 | 11-17 ~ 12-04 空档 | ⚠️ 无工作记录。推断为「判定天花板后暂停」，未证实。 |
 | S3 睡眠（固件级） | 固件按 S0ix 设计，S3 唤醒 = 整机复位（`0x0000001F`）。**勿再当作配置问题排查**。`pmset disablesleep 1` **未设**（用户选择保留现状），故合盖仍会睡眠→重启。 |

@@ -19,7 +19,7 @@
 | 7 | In SSDT-UsbCTabl firmware wrote PCI0 instead of PC00 | ACPI Patch `50434930→50433030` |
 | 8 | IgfxSsdt VDDE branch bug (known on ArchWiki) | ACPI Patch `935644444501 → …02` |
 
-## 14 Symptom Quick Reference
+## 15 Symptom Quick Reference
 
 **⓪ Cable plug-in freeze + no power-off on shutdown (I219-V final conclusion: must be shielded,
 fully closed 2026-12-11)**: the wired NIC I219-V was shielded by **two** means: ① SSDT-GLANOFF.aml
@@ -109,6 +109,17 @@ MITM/third-party root certs, Metal working, zero `setGPURole` failures) — **no
 graphics-driver problem**. Fix: use a clean, stable non-mainland egress (system-level / TUN global
 proxy — proxying only the browser leaves `akd` on direct connection and still triggers risk
 control), confirm `curl ifconfig.me` no longer shows a mainland IP, then retry.
+
+**⑮ WWAN EM7430 cellular: invisible in macOS Network settings, previously treated as undriven
+(resolved 2026-12-11)**: not an EFI/kext issue — use the user-space stack from the separate project
+**[em7430-macos-cellular](https://github.com/ppphp2218/em7430-macos-cellular)**: confirm WWAN is
+enabled in BIOS and the SIM is active → build/install per the project README
+(`./build.sh` → `sudo -E ./install-gui.sh`) → connect from the menu-bar app; the MBIM/NCM engine
+creates a utun interface plus routes/DNS, and SMS send/receive with notifications is supported.
+Default `keep` mode leaves Wi-Fi untouched; use `override` or `standby` to take over the default
+route. Note: a user-space stack **will not appear in System Settings › Network**; S3 is unavailable
+at firmware level, so reconnect the cellular link after sleep/reboot. Uninstall with
+`sudo -E ./install-gui.sh --uninstall` (does not touch the ESP).
 
 ## Version-Mismatch Deep Dive (ADR-level conclusion)
 
