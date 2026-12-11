@@ -2,7 +2,7 @@
 
 > 中文版本：[TROUBLESHOOTING.md](TROUBLESHOOTING.md)
 >
-> Compiled from 30+ debugging stages and 200+ boot trials between 2026-11-14 and 2026-12-10.
+> Compiled from 30+ debugging stages and 200+ boot trials between 2026-11-14 and 2026-12-11.
 > Companion USB-stick material: `_归档_U9311黑苹果完整配置说明-20261207.txt` (13 chapters +
 > 2 appendices, full version).
 
@@ -19,7 +19,7 @@
 | 7 | In SSDT-UsbCTabl firmware wrote PCI0 instead of PC00 | ACPI Patch `50434930→50433030` |
 | 8 | IgfxSsdt VDDE branch bug (known on ArchWiki) | ACPI Patch `935644444501 → …02` |
 
-## 15 Symptom Quick Reference
+## 16 Symptom Quick Reference
 
 **⓪ Cable plug-in freeze + no power-off on shutdown (I219-V final conclusion: must be shielded,
 fully closed 2026-12-11)**: the wired NIC I219-V was shielded by **two** means: ① SSDT-GLANOFF.aml
@@ -120,6 +120,40 @@ Default `keep` mode leaves Wi-Fi untouched; use `override` or `standby` to take 
 route. Note: a user-space stack **will not appear in System Settings › Network**; S3 is unavailable
 at firmware level, so reconnect the cellular link after sleep/reboot. Uninstall with
 `sudo -E ./install-gui.sh --uninstall` (does not touch the ESP).
+
+**⑯ External HDMI display full of wrong colors (colors scrambled but UI/cursor fine,
+resolved 2026-12-11)**: **characterize before acting** — "geometry correct, only colors wrong"
+= color-encoding negotiation failure, not a cable-order / resolution / bandwidth /
+driver-load problem (those give black screen, no signal, snow, tearing). Root cause: the
+monitor EDID advertises YCbCr 4:4:4 + 10bpc + HDMI2.0 (this Redmi Mi Monitor: CTA misc `0xF1`,
+VSDB cap `0xB8`, HF-VSDB 600MHz + SCDC), while the WEX TGL TMDS path ① `SetupParams` skips
+color-encoding setup ② `getPlatformSupportedPixelEncoding()` still reports `0xf` → AGDP picks
+YCbCr, framebuffer is written as RGB → screen-wide color scramble; additionally the TMDS clock
+hardcodes `pixel_clock×5` (valid only for 8bpc) and SCDC is never written.
+
+```bash
+# Forensics: the hardware EDID the kernel actually read (WEX 0.8.7 diagnostic stream)
+ioreg -l -w 0 | grep -E 'TGLWEGPort1DDC|TGLHDMIEDID|TGLHDMIBPortConfig'
+# Check the video-input byte (20) and CTA misc: 80/f1 = unsanitized, a2/c1 = sanitized
+```
+
+**Fix**: build WhateverXe yourself with
+[patches/wex-0.8.7-hdmi-rgb8-edid.patch](../patches/wex-0.8.7-hdmi-rgb8-edid.patch)
+(sanitizes the EDID at the `getDDCBlock` layer to 8-bit RGB / ≤340MHz), add
+**`-wex-hdmi-rgb8`** to boot-args, and make sure `tgl-hdmi-wiring` is in place
+(`TGLHDMIBPortConfig[2]=2` = TMDS, the precondition that fires the sanitize branch —
+**both are required**). Acceptance: `TGLHDMIEDIDBase/Extension` modified=1 + DDCBase byte 20
+becomes `a2` + CTA misc becomes `c1`.
+
+> ⛔ **Do not waste time on `/Library/Displays/.../Overrides/` system EDID overrides** — tested,
+> ineffective. The kernel reads the hardware EDID over GMBus and hands it to AGDP, bypassing
+> the user-space layer; the forensic signature is that after installing the override and
+> rebooting, `TGLWEGPort1DDCBase` still holds the raw EDID (not one byte changed). Upstream
+> issue #284 reached the same conclusion. ⚠️ Trade-off: after the fix, max ~1080p120Hz and no
+> HDR (modes above 340MHz are halved and kept); `system_profiler` showing 30-Bit is the
+> framebuffer compositing precision, not the 8bpc TMDS on the wire — no contradiction. Also
+> distinguish from ⑫ "UI freeze / GPU hang": that one is a version mismatch and the system
+> panics; this one only affects external-display colors and the system runs normally.
 
 ## Version-Mismatch Deep Dive (ADR-level conclusion)
 

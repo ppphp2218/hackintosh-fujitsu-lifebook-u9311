@@ -26,6 +26,25 @@
 - boot-args / ACPI / kexts / quirks — 无风险（这就是开源的意义）
 - `docs/checksums-manifest.txt` — config.plist 的 sha 会随脱敏变化，推送前重新生成
 
+## 自编译二进制来源说明（`EFI/OC/Kexts/WhateverXe.kext`）
+
+⚠️ 本仓库内的 `WhateverXe.kext` **不是上游官方发布版**，而是在上游
+[b00t0x/WhateverXe](https://github.com/b00t0x/WhateverXe) `main` 分支源码基础上，
+应用 [patches/wex-0.8.7-hdmi-rgb8-edid.patch](../patches/wex-0.8.7-hdmi-rgb8-edid.patch)
+（HDMI TMDS EDID 净化，源自上游 `fix/hdmi-8bit-rgb-edid` 分支）后用
+`tools/build.py --release` 自编译的产物，版本号仍为 0.8.7。
+
+- **可完全复现**：补丁、构建步骤、依赖获取方式均记录在 README「外接显示器 HDMI」一节；
+  构建后 `tools/test.py` 回归 228 passed / 0 failed。
+- **二进制指纹**：`Contents/MacOS/WhateverXe` sha256
+  `4ab011423664aab514d1c605cd44664d80a77099e75aa2bc22a367db999e98b6`（已登记于
+  `docs/checksums-manifest.txt`）。使用者可据此核对自己下载到的文件是否与此处一致。
+- **行为可控**：补丁逻辑由 boot-arg `-wex-hdmi-rgb8` 显式开启，不加参数时与原版行为一致。
+- 其余 kext 均为上游官方发布版，未做修改。
+
+> 若你不想使用非官方二进制：可删除该 kext 与 `-wex-hdmi-rgb8` 参数换回上游官方 0.8.7，
+> 代价是机身 HDMI 外接显示器会出现满屏花色（详见 [TROUBLESHOOTING.md §⑯](TROUBLESHOOTING.md)）。
+
 ## 推送前检查单
 
 ```

@@ -2,7 +2,7 @@
 
 > English version: [TROUBLESHOOTING_EN.md](TROUBLESHOOTING_EN.md)
 >
-> 本文档整理自 2026-11-14 至 2026-12-10 共 30+ 阶段、200+ 次开机试验的完整踩坑档案。
+> 本文档整理自 2026-11-14 至 2026-12-11 共 30+ 阶段、200+ 次开机试验的完整踩坑档案。
 > 配套 U 盘资料：`_归档_U9311黑苹果完整配置说明-20261207.txt`（13 章+2 附录完整版）。
 
 ## 固件层 8 大坑（为什么通用配置跑不起来）
@@ -18,7 +18,7 @@
 | 7 | SSDT-UsbCTabl 里固件把 PCI0 写错成 PC00 | ACPI Patch 50434930→50433030 |
 | 8 | IgfxSsdt VDDE 分支 bug（ArchWiki 已知） | ACPI Patch 935644444501→…02 |
 
-## 15 类症状速查
+## 16 类症状速查
 
 **⓪ 插网线卡死 + 关机不下电（I219-V 终局结论：必须屏蔽，2026-12-11 全闭环）**：
 有线网卡 I219-V 曾被**两层**手段屏蔽：① SSDT-GLANOFF.aml（12-08，ACPI 层 `_STA=0`）
@@ -90,6 +90,34 @@ Swift 3 / Dell Latitude 5320（TGL）同样症状。**勿再当配置问题排�
 路由/DNS；支持短信收发与通知。默认 `keep` 模式不影响 Wi-Fi，需要接管默认路由用
 `override` 或 `standby`。注意：这是用户态方案，**不会出现在系统设置的网络服务列表**；
 S3 固件级不可用，睡眠/重启后需重连。卸载：`sudo -E ./install-gui.sh --uninstall`（不动 ESP）。
+
+**⑯ HDMI 外接显示器满屏花色（颜色错乱但 UI/光标正常，2026-12-11 已解决）**：
+**先定性再动手**——「几何正确、只有颜色错」= 色彩编码协商失败，不是线序/分辨率/带宽/
+驱动加载问题（那些会是黑屏、无信号、雪花、撕裂）。根因是显示器 EDID 声明了
+YCbCr 4:4:4 + 10bpc + HDMI2.0（本机红米 Mi Monitor：CTA misc `0xF1`、VSDB cap `0xB8`、
+HF-VSDB 600MHz + SCDC），而 WEX 的 TGL TMDS 路径 ① `SetupParams` 跳过色彩编码设置
+② `getPlatformSupportedPixelEncoding()` 却仍报 `0xf` → AGDP 选了 YCbCr，帧缓冲按 RGB 写
+→ 满屏花色；另 TMDS 时钟硬编码 `pixel_clock×5`（仅 8bpc 成立）、且不写 SCDC。
+
+```bash
+# 取证：内核实际读到的硬件 EDID（WEX 0.8.7 自带诊断流）
+ioreg -l -w 0 | grep -E 'TGLWEGPort1DDC|TGLHDMIEDID|TGLHDMIBPortConfig'
+# 看 video input 字节(第20)与 CTA misc：80/f1 = 未净化，a2/c1 = 已净化
+```
+
+**修复**：用 [patches/wex-0.8.7-hdmi-rgb8-edid.patch](../patches/wex-0.8.7-hdmi-rgb8-edid.patch)
+自编译 WhateverXe（在 `getDDCBlock` 层把 EDID 净化成 8-bit RGB / ≤340MHz），
+boot-args 加 **`-wex-hdmi-rgb8`**，并确保 `tgl-hdmi-wiring` 在位
+（`TGLHDMIBPortConfig[2]=2` 即 TMDS，是净化分支的触发前置，**缺一不可**）。
+验收：`TGLHDMIEDIDBase/Extension` 的 modified=1 + DDCBase 第 20 字节变 `a2` + CTA misc 变 `c1`。
+
+> ⛔ **别浪费时间做 `/Library/Displays/.../Overrides/` 系统 EDID override**——实测无效。
+> 内核经 GMBus 直读硬件 EDID 交 AGDP，绕过用户态那一层；取证特征是装完 override
+> 重启后 `TGLWEGPort1DDCBase` 仍是原始 EDID（一个字节没变）。上游 issue #284 同样结论。
+> ⚠️ 取舍：修复后最高约 1080p120Hz、HDR 不可用（>340MHz 模式被折半保留）；
+> `system_profiler` 显示 30-Bit 是帧缓冲合成精度，与线路上的 8bpc TMDS 不矛盾。
+> 另注意与 ⑫「界面卡死 / GPU hang」区分：那是版本错配、系统会 panic；
+> 本条只影响外接屏色彩，系统照常运行。
 
 ## 版本错配深挖（ADR 级结论）
 

@@ -23,6 +23,7 @@
 | 8 | 12-07 00~03 | 保住修复进展 | 重做 SSDT 后卡死 | DSDT 逐字节复原 + ESP 写保护 | ✅ |
 | 9 | 12-08 ~ 12-11 | 稳定运行 | GPU hang、有线网卡、关机不下电、S3 睡眠 | 载荷配对、GLAN 双层屏蔽、AMT 定论、S3 = 固件级不可用 | ✅ |
 | 10 | 12-11 | WWAN EM7430 蜂窝可用 | 用户态驱动栈（不动 EFI/kext） | [em7430-macos-cellular](https://github.com/ppphp2218/em7430-macos-cellular)：MBIM/NCM 上网 + 短信 | ✅ |
+| 11 | 12-11 | **HDMI 外接显示器满屏花色** | 显示器声明 YCbCr/10bpc，WEX TGL TMDS 路径不配色彩编码；系统 override 被内核绕过 | 自编译补丁在 `getDDCBlock` 层净化 EDID（8-bit RGB ≤340MHz）+ `-wex-hdmi-rgb8`，镜像/扩展/分辨率正常 | ✅ |
 
 > **一句话因果**：11 月一直「卡一半」，不是显卡、不是 kext 数量，而是**原厂 DSDT 自身加载中止**；
 > 12-05 修好 DSDT 后系统才能起来，后面所有硬件修复才有意义。
@@ -426,6 +427,7 @@ AML 层把 `a0 1e 93 54 50 44 4d 00` 改为 `a0 1e 93 00 00 a3 a3 a3`
 | 12-09~10 | 界面卡死 / GPU hang / gpuRestart 风暴 | **WEX 内核 0.8.7 + 载荷 0.4.4 错配** → 升载荷 **0.4.6** | ✅ |
 | 12-11 | 有线网卡「插网线卡死」平反 + AMT 缺陷定论 | 卡死真凶是 WEX 错配；但 AMT/ME 占 PHY 权限 → IntelMausi `!registered` 半死态 → **拖住关机** | ✅ |
 | 12-11 | 换内置 NVMe（WDC SN530）+ NVMeFix | 深度睡眠唤醒问题随 USB→NVMe 迁移自动消失 | ✅ |
+| 12-11 | **HDMI 外接显示器满屏花色**（详见下文专节） | 根因 = 显示器 EDID 声明 YCbCr/10bpc/HDMI2.0，而 WEX TGL TMDS 路径不设色彩编码 + TMDS 时钟硬编码 ×5；系统 EDID override **实测无效**（内核绕过）→ 自编译补丁在 `getDDCBlock` 层净化 EDID + `-wex-hdmi-rgb8` | ✅ |
 
 ### S3 睡眠排查定论（12-09 02:43~03:23）
 
@@ -502,6 +504,158 @@ S4 休眠脚本曾备好（`sleep_s4_hibernate_apply.sh`）但用户明确**不�
 `FACP GAS 清零 + bit21 清除`（ACPI Patch）+ `SSDT-S5USB2` + `SSDT-GPRW`
 **外加** `GLANOFF + 毒药`（避免半死 IntelMausi 拖住关机流程）✅
 
+### ★ HDMI 外接显示器满屏花色（12-11，✅ 已解决）
+
+#### 现象（定性是第一步，也是最重要的一步）
+
+机身 HDMI 口红米显示器（Mi Monitor XMI3002，`0x61A9:0x3002`）**满屏颜色是花的**，但：
+
+- 界面 UI、文字、图标**全部正常显示**，几何位置正确
+- **鼠标光标可见且跟手**
+- 显示器能识别、能握手、`system_profiler` 里在线
+
+> 用户原话：「能出图，只是色彩是花的，界面 UI 都能显示，鼠标光标也能看见，
+> 就是所有颜色全是花的。」
+
+**这句话把故障从「链路失败」改写为「链路正常、色彩编码错」。** 如果是线序、
+分辨率、带宽、驱动加载问题，症状会是黑屏 / 无信号 / 雪花 / 撕裂 / 闪断，
+而不是「几何完全正确、只有颜色错乱」。颜色错乱 = 帧缓冲写入的像素编码与
+显示器解码用的色彩空间**不一致**（典型为 RGB 写入被按 YCbCr 解码）。
+
+#### 取证一：从驱动的 DDC 诊断流里把显示器真实 EDID 挖出来
+
+`ioreg` 中 `TGLWEGPort1DDCBase` / `TGLWEGPort1DDCExtension` 记录了内核
+`AppleIntelPort::getDDCBlock` 实际读到的 128 字节硬件 EDID（WhateverXe 0.8.7
+自带诊断属性）。解析结果——**显示器把所有「危险能力」全声明了**：
+
+| EDID 字段 | 值 | 含义 |
+|---|---|---|
+| 基础块 video input（第 20 字节） | `0x80` | EDID 1.3、数字输入、**未声明位深** |
+| CTA 扩展 misc（第 3 字节） | **`0xF1`** | bit5 YCbCr 4:4:4 + bit4 YCbCr 4:2:2 **全开** |
+| HDMI VSDB（IEEE `00:0C:03`）cap | **`0xB8`** | DC_30bit + DC_36bit + DC_Y444 |
+| HDMI Forum VSDB（`C4:5D:D8`） | 600MHz + **SCDC present** | HDMI 2.0 高带宽 + 需加扰 |
+| Monitor Range Limits | maxV 240Hz、maxClk **600MHz** | 声明支持远超 340MHz |
+| CTA DTD | **495MHz**(1080p200) / **581MHz**(1080p240) | 两个 >340MHz 的详细时序 |
+
+#### 取证二：命中上游 issue #268 反汇编确认的驱动缺陷
+
+上游 [WhateverXe issue #268](https://github.com/b00t0x/WhateverXe/issues/268)
+对 `AppleIntelTGLGraphicsFramebuffer` 做了反汇编，结论与本机现象**逐条吻合**：
+
+| # | 缺陷 | 后果 |
+|---|---|---|
+| 1 | `SetupParams` 在 `config[2]==2`（TMDS）分支**跳过**色彩深度 / 编码 / colorimetry 设置 | 帧缓冲按 RGB 写，sink 按 YCbCr 解 → 全屏色相错乱、几何正常 |
+| 2 | `getPlatformSupportedPixelEncoding()` 仍返回 `0xf`（宣称全支持） | AGDP 放心选 YCbCr 4:4:4 / 10bpc，与 #1 叠加 |
+| 3 | HDMI TMDS 时钟计算器**硬编码 `pixel_clock × 5`**（只对 8bpc 成立） | 10bpc 时 PLL 失配；本机日志实测 `fActiveNumberOfLanes=0, linkSymbolClock=0, PixelClock=148500000` |
+| 4 | 驱动**不写 SCDC**（`0x54` / `0xA8` 寄存器） | >340MHz 模式无法加扰，HDMI 2.0 高刷必然失败 |
+
+上游同症 issue 交叉验证：**#284**（Dynabook G83，同为 `8086:9A49`、同 WEX 0.8.7、
+同为小米显示器，HDMI 色彩错乱且 override 无效）、#155（同代机型，
+标记 `locally-reproducible`）。
+
+#### 弯路：`/Library/Displays` 系统 EDID override ❌ 已证伪
+
+第一直觉是写系统级 EDID override（`/Library/Displays/Contents/Resources/Overrides/
+DisplayVendorID-61a9/DisplayProductID-3002`，256B 手工净化版）。已 `sudo` 安装、
+权限 `root:wheel`、重启后复测——**色彩依旧全花**。
+
+**为什么无效（机理 + 取证）**：
+
+```
+WindowServer 路径:  /Library/Displays/.../Overrides  → 只影响用户态显示子系统
+内核决策路径:       AppleIntelPort::getDDCBlock → GMBus 直读显示器硬件 EDID → AGDP
+```
+
+AGDP 选 YCbCr/10bpc 发生在**内核路径**，而 override 只作用于用户态那一层，
+两者根本不交汇。铁证：装了 override 并重启后，`TGLWEGPort1DDCBase` 里记录的
+**仍是原始硬件 EDID**（video input `0x80`、CTA misc `0xF1`），一个字节都没变。
+上游 #284 报告者也独立实测确认了同一结论。
+
+> ⚠️ 教训（可迁移）：**判断 EDID 修改是否真的生效，不能看系统设置里显示器的
+> 名字/分辨率，要看内核侧的取证属性。** 本机因为有 `TGLWEGPort1DDC*` 才没在这条
+> 弯路上多耗时间——没有这个诊断流时，很容易反复重做 override 文件而不知它被绕过。
+
+#### 修复：在内核读 EDID 的那一层动手（✅ 已实机验证）
+
+移植上游 `fix/hdmi-8bit-rgb-edid` 分支（作者 xtadg，commit `aa9ddc271972`）的
+`HDMIEDID::sanitizeBlock`，hook `AppleIntelPort::getDDCBlock`——即 #268/#284
+指出的**唯一有效拦截层**：
+
+| 改动 | 内容 |
+|---|---|
+| `WhateverXe/kern_hdmi_edid.hpp` | 新增 230 行：基础块归一化为 EDID 1.4 / 8-bit（video input → `0xA2`）、清 YCbCr 位、>340MHz 的 DTD **折半保留**、Range 上限压到 340MHz；CTA 扩展清 misc 的 `0x30`、清 deep-color / HF-VSDB / HDR 块并紧凑化 |
+| `kern_xe.cpp` ×4 处 | `#include` + 开关变量 + `checkKernelArgument("-wex-hdmi-rgb8")` + `wrapTGLPortDDC` 内净化分支 |
+| `tests/fixtures/boot_argument_names.json` | 注册新 boot-arg（否则 `tests/boot_arguments.py` 的 `set(names) == used - external` 校验会失败） |
+
+关键设计：**opt-in 开关 + TMDS 条件双闸门**
+
+```cpp
+if (!r && data && tglHDMIRGB8EDID && cfg && cfg[2] == 2) {
+    const bool modified = HDMIEDID::sanitizeBlock(block, data, 128);
+    ...  // TGLHDMIEDIDBase / TGLHDMIEDIDExtension = {1, block, id, modified}
+}
+```
+
+- 不加 `-wex-hdmi-rgb8` 时行为与原版**完全一致**（零风险，可随时回退）
+- 只在 `cfg[2]==2`（TMDS）时净化，不碰 eDP 内屏、不碰 DP
+- 新增 `TGLHDMIEDID*` 诊断属性，`modified` 字段让「补丁到底有没有触发」可被直接观测
+
+**⚠️ 前置依赖（最易漏的一环）**：净化分支要求 `cfg[2]==2`，而这个 TMDS 配置来自
+DeviceProperties 里的 `tgl-hdmi-wiring` 注入——取证为
+`TGLHDMIWiringApplied=2`、`TGLHDMIBPortConfig = <01000000 02000000 [02000000] ...>`。
+
+> 📌 因果反转：`tgl-hdmi-wiring` 在上一轮排查中曾被判定「看似无效」（因为接显示器
+> 仍然花屏），差点被回滚。实际上它是本轮补丁能触发的**必要前置**——
+> 布线层面早就对了（TMDS 已配好），缺的只是色彩编码。**先动过的变量别急着回退，
+> 它可能是后续修复的地基。**
+
+#### 构建与验证
+
+```
+codeload.github.com 取源码 tarball（objects.githubusercontent.com 在大陆网络超时）
+  → patch -p1 < wex-0.8.7-hdmi-rgb8-edid.patch
+  → MacKernelSDK（内核头文件）
+  → Lilu 1.7.2 源码树组装成 release-zip 布局，必须 cp -RL 解引用符号链接
+      （否则 Headers/hde64.h → ../../hde/hde64.h 断链，报 file not found）
+  → python3 tools/build.py --release
+  → python3 tools/test.py     # 228 passed / 0 failed
+产物 WhateverXe.kext sha256 = 4ab011423664aab514d1c605cd44664d80a77099e75aa2bc22a367db999e98b6
+```
+
+#### 验收数据（12-11 实机，全部 ✅）
+
+| 判据 | 期望 | 实测 |
+|---|---|---|
+| boot-args | 含 `-wex-hdmi-rgb8` | `... -wex-blfix -wex-hdmi-rgb8` ✅ |
+| `TGLHDMIEDIDBase` | modified=1 | `<01,00.. 01,00.. 01,00.. [01],00..>` = `{1,block=1,id=1,modified=1}` ✅ |
+| `TGLHDMIEDIDExtension` | modified=1 | `{1,block=2,id=1,modified=1}` ✅ |
+| `TGLWEGPort1DDCBase` 第 20 字节 | `80` → `a2` | `0e240104`**`a2`**`361f78` ✅ |
+| `TGLWEGPort1DDCExtension` CTA misc | `f1` → `c1` | `0203 2e`**`c1`**`48` ✅ |
+| Range Limits maxClk | 压到 340MHz | `fd 0030 f00f ff`**`22`**`000a`（`0x22`×10=340）✅ |
+| `TGLHDMIBPortConfig[2]` | =2（TMDS 前置） | `02000000` ✅ |
+| `system_profiler` | 外接屏在线 | `Mi Monitor: 1920×1080@60Hz, Online: Yes` ✅ |
+| **肉眼** | 色彩正常 | **色彩正常，镜像 / 扩展 / 分辨率切换均可用** ✅ |
+
+#### 已知取舍
+
+净化后显示器以 **RGB 8-bit** 工作，>340MHz 的原生模式（495MHz/200Hz、581MHz/240Hz）
+被折半为 100Hz / 120Hz，故**最高可用刷新率约 120Hz，HDR 不可用**。这是 TGL TMDS
+路径缺 SCDC / 10bpc 支持下的正确折中：要么色彩正常，要么高刷，当前二者不可兼得。
+（注意 `system_profiler` 显示 `Framebuffer Depth: 30-Bit Color (ARGB2101010)`
+是**帧缓冲内部合成精度**，不等于 HDMI 线路上的 TMDS 位深，不矛盾。）
+
+#### 方法论沉淀
+
+1. **「能出图但颜色错」≠「不能出图」**——前者是编码协商问题，后者才是链路问题；
+   定性错方向会白干几轮。
+2. **EDID 相关修复必须确认拦截层**：系统 override 只管用户态，内核经 GMBus 直读
+   硬件 EDID，两者不交汇。判断是否生效要看内核侧取证属性，不能看系统设置界面。
+3. **上游 issue 的反汇编结论价值极高**：#268 直接指出 4 个缺陷点，比自己在二进制里
+   逆向省掉数十小时；同型号 + 同驱动版本 + 同品牌显示器的 issue（#284）几乎等于答案。
+4. **改动做成 opt-in 开关 + 条件闸门**，失败可零成本回退，且能用新增的诊断属性
+   直接观测「补丁有没有被触发」，把猜变成看。
+5. **先动过的变量别急着回退**——`tgl-hdmi-wiring` 曾被判「无效」，实为后续补丁的地基。
+
 ### 方法论沉淀（可复用）
 1. 屏蔽某硬件后症状照发 ⇒ 该硬件至少不是唯一凶手。
 2. 「驱动不加载」先查 DeviceProperties 伪造注入（`ioreg class-code=ffffffff` 是指纹）。
@@ -545,3 +699,5 @@ S4 休眠脚本曾备好（`sleep_s4_hibernate_apply.sh`）但用户明确**不�
    1.0.5 的 config 误报 3 个 `Missing key HideVerbose`）；`iasl` 新版反编译出的 ASL+ 语法
    老版编不回去（会报大量 6126 syntax error），所以「用字节 patch 代替重编译」既是规避
    ACPICA 兼容风险，也是绕开工具版本限制。
+8. 遇到「外接屏能出图但满屏花色」→ 读 §10 的 HDMI 专节：**别做系统 EDID override**
+   （内核绕过），直接上 `-wex-hdmi-rgb8` + 补丁版 kext，并确认 `tgl-hdmi-wiring` 在位。

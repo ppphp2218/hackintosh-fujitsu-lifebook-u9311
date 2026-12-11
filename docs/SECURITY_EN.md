@@ -26,6 +26,29 @@ Choose one of two approaches:
 - boot-args / ACPI / kexts / quirks — no risk (this is the point of open-sourcing)
 - `docs/checksums-manifest.txt` — config.plist's sha changes with sanitization, regenerate before pushing
 
+## Provenance of the Self-Built Binary (`EFI/OC/Kexts/WhateverXe.kext`)
+
+⚠️ The `WhateverXe.kext` in this repository is **not an upstream official release**. It was
+built from the `main` branch source of [b00t0x/WhateverXe](https://github.com/b00t0x/WhateverXe)
+with [patches/wex-0.8.7-hdmi-rgb8-edid.patch](../patches/wex-0.8.7-hdmi-rgb8-edid.patch)
+applied (HDMI TMDS EDID sanitization, derived from the upstream `fix/hdmi-8bit-rgb-edid`
+branch), compiled via `tools/build.py --release`; the version number remains 0.8.7.
+
+- **Fully reproducible**: the patch, build steps and dependency-fetch method are documented in
+  the "External Display over HDMI" section of the README; after building, `tools/test.py`
+  reports 228 passed / 0 failed.
+- **Binary fingerprint**: sha256 of `Contents/MacOS/WhateverXe` is
+  `4ab011423664aab514d1c605cd44664d80a77099e75aa2bc22a367db999e98b6` (registered in
+  `docs/checksums-manifest.txt`), so you can verify that what you downloaded matches this.
+- **Behavior is gated**: the patched logic is enabled only by the boot-arg `-wex-hdmi-rgb8`;
+  without it behavior is identical to stock.
+- All other kexts are upstream official releases, unmodified.
+
+> If you prefer not to use a non-official binary: delete that kext and the `-wex-hdmi-rgb8`
+> argument and switch back to upstream official 0.8.7. The cost is that external monitors on
+> the built-in HDMI port will show scrambled colors (see
+> [TROUBLESHOOTING_EN.md §⑯](TROUBLESHOOTING_EN.md)).
+
 ## Pre-Push Checklist
 
 ```

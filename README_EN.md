@@ -11,10 +11,11 @@
 | Document | Contents |
 |---|---|
 | [docs/HISTORY_EN.md](docs/HISTORY_EN.md) | **Full timeline (11-08 → 12-11)**: symptoms, forensic methods, conclusions and dead ends for every blocker; marks ✅ verified / ⚠️ unverified / ❌ disproved |
-| [docs/TROUBLESHOOTING_EN.md](docs/TROUBLESHOOTING_EN.md) | Symptom → diagnosis → fix quick reference (8 firmware traps + 14 symptom entries) |
+| [docs/TROUBLESHOOTING_EN.md](docs/TROUBLESHOOTING_EN.md) | Symptom → diagnosis → fix quick reference (8 firmware traps + 16 symptom entries) |
 | [docs/SECURITY_EN.md](docs/SECURITY_EN.md) | Security notes |
 | [docs/checksums-manifest.txt](docs/checksums-manifest.txt) | Full SHA-256 manifest of all EFI files |
 | [scripts/glan-monitor.sh](scripts/glan-monitor.sh) | Wired LAN / AMT / shutdown-state monitor script |
+| [patches/wex-0.8.7-hdmi-rgb8-edid.patch](patches/wex-0.8.7-hdmi-rgb8-edid.patch) | **HDMI color-corruption fix** (WhateverXe 0.8.7 source-level patch; reproduces the self-built kext) |
 | [EM7430 cellular driver (separate project)](https://github.com/ppphp2218/em7430-macos-cellular) | User-space WWAN data + SMS stack (✅ working, no EFI/kext changes) |
 
 > Read HISTORY first to locate which stage you are stuck at, then apply the final
@@ -28,6 +29,7 @@
 | Bootloader | OpenCore **1.0.5 RELEASE** (with OpenRuntime/OpenHfsPlus/ResetNvramEntry; switched from DEBUG as a full set on 12-09) |
 | SMBIOS | MacBookPro15,4 |
 | Graphics acceleration | Iris Xe QE/CI working, Metal 2 ✅ |
+| External display (built-in HDMI) | ✅ working (1920×1080@60Hz, mirroring/extended both fine) — requires the self-built patched WhateverXe, see dedicated section |
 | System disk | WDC PC SN530 256G NVMe (migrated from the original USB enclosure test disk) ✅ TRIM working |
 
 ## Hardware Specifications
@@ -60,6 +62,7 @@ workaround: `pmset` never auto-sleeps (`sleep 0`, screen-off works independently
 when closing the lid. See [docs/HISTORY_EN.md §10](docs/HISTORY_EN.md).
 ✅ Battery level ・✅ Shutdown (only with the two-layer LAN shielding in place, see ⛔ section) ・✅ NVMe TRIM
 ✅ WWAN EM7430 cellular data + SMS (user-space solution, see dedicated section below)
+✅ External display over built-in HDMI — mirroring / extended desktop / resolution switching all working (see dedicated section below)
 
 ❌ Wired Ethernet I219-V — **must be shielded (firmware-level hard rule, confirmed 2026-12-11)**:
 this machine's AMT/ME is broken and cannot be disabled in BIOS, permanently holding PHY sideband
@@ -102,11 +105,94 @@ SIM SMS reading, sending, notifications and export are also supported. Tested SI
   On this machine S3 is unavailable at firmware level; reconnect the cellular link after
   sleep/reboot.
 
+## External Display over HDMI (✅ fixed and working — requires self-built patched WhateverXe)
+
+Connecting a monitor to the built-in HDMI port (tested with a Redmi **Mi Monitor XMI3002**,
+VendorID `0x61A9` / ProductID `0x3002`) produced a **screen full of wrong colors**: the UI
+layout, text and mouse cursor all rendered perfectly — only the colors were scrambled.
+This is the classic signature of "link is up, color encoding is wrong" — **not** a
+cable/resolution/driver-loading problem.
+
+**Root cause (confirmed by disassembly of `AppleIntelTGLGraphicsFramebuffer` in upstream
+WhateverXe issue #268)**:
+
+| # | Defect | Consequence |
+|---|---|---|
+| 1 | `SetupParams` **skips** color depth / encoding / colorimetry setup when `config[2]==2` (TMDS) | Framebuffer written as RGB while the sink decodes as YCbCr → screen-wide hue scrambling |
+| 2 | `getPlatformSupportedPixelEncoding()` still reports `0xf` (everything supported) | AGDP confidently picks YCbCr 4:4:4 / 10bpc, compounding with #1 |
+| 3 | HDMI TMDS clock calculator hardcodes `pixel_clock × 5` (only valid for 8bpc) | PLL mismatch at 10bpc (observed: `linkSymbolClock=0`) |
+| 4 | Driver never writes SCDC (`0x54`/`0xA8`) | Modes >340MHz cannot be scrambled; HDMI 2.0 high-refresh always fails |
+
+And the monitor's EDID advertises **all** of those capabilities: CTA misc `0xF1`
+(YCbCr 4:4:4 + 4:2:2), HDMI VSDB `0xB8` (30/36-bit + Y444), HF-VSDB (600MHz + SCDC present).
+
+**Fix = "talk down" those capabilities at the kernel layer where the EDID is read**: port
+`HDMIEDID::sanitizeBlock` from the upstream `fix/hdmi-8bit-rgb-edid` branch, hook
+`AppleIntelPort::getDDCBlock`, and sanitize the TMDS port's EDID to **8-bit RGB, ≤340MHz**
+(DTDs above 340MHz are halved and kept, so 1080p100/120Hz remain available). Gated behind
+the new boot-arg **`-wex-hdmi-rgb8`**; without it behavior is identical to stock.
+
+**Prerequisite (easy to miss)**: the sanitize branch only fires when `cfg[2]==2` (TMDS),
+which comes from the `tgl-hdmi-wiring` DeviceProperties injection configuring the DDI as
+TMDS — verified by `TGLHDMIBPortConfig` dword #3 = `2`. **These two go together;
+neither works alone.**
+
+> ⛔ **Do NOT bother with `/Library/Displays/Contents/Resources/Overrides/` system EDID
+> overrides** — tested, does not work. The kernel reads the monitor's hardware EDID
+> directly over GMBus via `getDDCBlock` and hands it to AGDP, completely bypassing the
+> WindowServer-level override. Evidence: after installing the override and rebooting,
+> `TGLWEGPort1DDCBase` still contained the raw EDID (video input `0x80`, CTA misc `0xF1`).
+> Upstream issue #284 (same 8086:9A49 + WEX 0.8.7 + Xiaomi monitor) reached the same conclusion.
+
+**How to build it yourself** (the `WhateverXe.kext` in this repo's EFI is exactly this
+build, sha256 `4ab011423664aab514d1c605cd44664d80a77099e75aa2bc22a367db999e98b6`):
+
+```bash
+# Requires Xcode Command Line Tools (build uses xcrun clang++)
+curl -L -o wx-main.tar.gz https://codeload.github.com/b00t0x/WhateverXe/tar.gz/refs/heads/main
+tar xzf wx-main.tar.gz && cd WhateverXe-main
+patch -p1 < /path/to/patches/wex-0.8.7-hdmi-rgb8-edid.patch     # patch from this repo
+# MacKernelSDK — note: raw.githubusercontent.com / objects.githubusercontent.com often
+# time out from mainland China; use codeload.github.com source tarballs instead of release zips
+curl -L -o MacKernelSDK.tar.gz https://codeload.github.com/acidanthera/MacKernelSDK/tar.gz/refs/heads/master
+tar xzf MacKernelSDK.tar.gz && mv MacKernelSDK-master MacKernelSDK
+# Assemble Lilu 1.7.2 source tree into release-zip layout (MUST use cp -RL to
+# dereference symlinks, otherwise Headers/hde64.h etc. break: file not found)
+#   → Lilu.kext/Contents/Resources/{Headers,Library}
+python3 tools/build.py --release     # output in build/
+python3 tools/test.py                # regression: 228 passed / 0 failed
+```
+
+**Acceptance evidence** (after reboot with the monitor attached, no sudo needed):
+
+```bash
+ioreg -l -w 0 | grep -E 'TGLHDMIEDID|TGLWEGPort1DDC|TGLHDMIBPortConfig'
+```
+
+| Check | Meaning | Measured |
+|---|---|---|
+| `TGLHDMIEDIDBase` = `{1,1,1,1}` | Sanitize branch fired, modified=1 | ✅ |
+| `TGLHDMIEDIDExtension` = `{1,2,1,1}` | Extension block sanitized too | ✅ |
+| `TGLWEGPort1DDCBase` byte 20 | video input `80` → **`a2`** (EDID 1.4 / digital / 8bpc) | ✅ |
+| `TGLWEGPort1DDCExtension` CTA misc | `f1` → **`c1`** (YCbCr bits cleared) | ✅ |
+| Range Limits max pixel clock | Clamped to **340MHz** (`0x22`×10) | ✅ |
+| `TGLHDMIBPortConfig[2]` | = `2` (TMDS — patch precondition) | ✅ |
+| `system_profiler SPDisplaysDataType` | Mi Monitor `Online: Yes`, 1920×1080@60Hz | ✅ |
+
+**Known trade-offs**: after sanitization the monitor runs at RGB 8-bit; native modes above
+340MHz (this panel's 495MHz/1080p200Hz and 581MHz/1080p240Hz) are halved to 100/120Hz, so
+**max usable refresh is ~120Hz and HDR is unavailable**. This is the correct compromise
+given the TGL TMDS path's missing SCDC/10bpc support — correct colors or high refresh,
+not both, for now.
+
+Full investigation, forensic data and dead ends: [docs/HISTORY_EN.md §10](docs/HISTORY_EN.md);
+quick reference: [docs/TROUBLESHOOTING_EN.md §⑯](docs/TROUBLESHOOTING_EN.md).
+
 ## Current boot-args (each has a purpose — do not delete)
 
 ```
 -allow3d -disablegfxfirmware -wex-tgl-edp-keep alcid=3 alcverbs=1
--sstdmiclayout=1 -btleadv debug=0x100 keepsyms=1 -wex-blfix
+-sstdmiclayout=1 -btleadv debug=0x100 keepsyms=1 -wex-blfix -wex-hdmi-rgb8
 ```
 
 | Flag | Purpose | If removed |
@@ -121,6 +207,7 @@ SIM SMS reading, sending, notifications and export are also supported. Tested SI
 | `debug=0x100` | Halt on kernel panic (kept for post-mortem capture) | **Do not remove** — without it the panic does not halt and is hard to diagnose; OC-level logging is separately disabled via config `Target=0`, these are not the same thing |
 | `keepsyms=1` | Keep symbols on panic | **Do not remove** — crash logs cannot be symbolicated |
 | `-wex-blfix` | WhateverXe backlight fix | **Brightness slider greys out instantly, no substitute** |
+| `-wex-hdmi-rgb8` | **Self-built patch only**: sanitizes the HDMI TMDS port's EDID at the `getDDCBlock` layer to 8-bit RGB / ≤340MHz | **Screen-wide color corruption on external HDMI display** (see dedicated section above); ⚠️ no effect on stock WhateverXe — requires the patched kext |
 
 ⚠️ **Removed — do not add back**: `-vi2c-force-polling` — a crutch from the I2C0/TPD0 era that
 pins the touchpad to a 8 ms polling loop and stutters. With it removed, VoodooI2C uses GPIO
@@ -161,7 +248,8 @@ EFI/
 ## Kexts (25 enabled)
 
 Lilu 1.7.2 → CpuTscSync 1.1.2 → VirtualSMC 1.3.8 → SMCProcessor → ECEnabler →
-SMCBatteryManager → WhateverXe 0.8.7 (modified build, includes blfix) → BrightnessKeys 1.0.3 →
+SMCBatteryManager → WhateverXe 0.8.7 (**self-built modified: blfix + HDMI RGB8 EDID sanitizer**,
+see [patches/](patches/wex-0.8.7-hdmi-rgb8-edid.patch)) → BrightnessKeys 1.0.3 →
 AMFIAnchor 0.1.2 + Injector → AppleALC 1.9.8 → IntelSSTDMIC 1.0.4 → IntelMausi 1.0.8 →
 IntelBluetoothFirmware 2.5.4 → BlueToolFixup 2.7.3 → BTLEAdvFixup-Sequoia 0.9.11 →
 ForbiddenItlwm 0.5.1 (**not** itlwm/AirportItlwm — the three are mutually exclusive) →
@@ -261,6 +349,14 @@ the upgrade.
 > `kextstat | grep -i whatever` first, then the payload with
 > `pkgutil --pkg-info org.b00t0x.WhateverXe.Common` — a mismatch is the culprit.
 
+> 📌 Added 2026-12-11: the current kernel kext is a **self-built patched build** (HDMI RGB8
+> EDID sanitizer, see the external-display section above). Its version number is still
+> **0.8.7** and it is compatible with the already-paired user-space payload **0.4.6** — no
+> need to reinstall the Graphics pkg. `AppleIntelTGLCompat.kext` was not modified (still 0.8.1).
+> Tell the two "garbled screen" cases apart: a **version mismatch** means UI freeze plus GPU
+> hang panics; **HDMI color-encoding failure** means scrambled colors only on the external
+> display while the system runs normally — do not go re-flashing the payload for the latter.
+
 ## Booter/Kernel/UEFI Quirks (derived by bisection — do not change)
 
 **Booter (ExitBootServices hang fix)**: AvoidRuntimeDefrag + DevirtualiseMmio +
@@ -287,6 +383,7 @@ collide with others using this repository.
 
 - [Acidanthera](https://github.com/acidanthera) — OpenCore / Lilu / VirtualSMC / AppleALC / WhateverGreen*
 - [b00t0x](https://github.com/b00t0x/WhateverXe) — TGL Iris Xe graphics support core
+- [xtadg](https://github.com/xtadg) — `HDMIEDID::sanitizeBlock` from the WhateverXe `fix/hdmi-8bit-rgb-edid` branch, the source of this machine's HDMI color-corruption fix (see [patches/](patches/) and upstream issue #268)
 - [1Revenger](https://github.com/1Revenger) — IntelSSTDMIC
 - [zxystd](https://github.com/zxystd) — IntelBluetoothFirmware / itlwm family
 - [VoodooI2C](https://github.com/VoodooI2C/VoodooI2C) — touchpad foundation

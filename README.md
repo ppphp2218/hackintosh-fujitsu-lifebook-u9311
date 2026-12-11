@@ -10,11 +10,12 @@
 | 文档 | 内容 |
 |---|---|
 | [docs/HISTORY.md](docs/HISTORY.md) | **全过程时间线（11-08 → 12-11）**：每个卡点的现象、取证手段、结论、走过的弯路；区分 ✅ 已验证 / ⚠️ 未验证 / ❌ 已证伪 |
-| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 症状 → 定位 → 修复速查（8 大固件坑 + 14 类症状） |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 症状 → 定位 → 修复速查（8 大固件坑 + 16 类症状） |
 | [docs/SECURITY.md](docs/SECURITY.md) | 安全说明 |
 | **English** | [README_EN](README_EN.md) · [HISTORY_EN](docs/HISTORY_EN.md) · [TROUBLESHOOTING_EN](docs/TROUBLESHOOTING_EN.md) · [SECURITY_EN](docs/SECURITY_EN.md) |
 | [docs/checksums-manifest.txt](docs/checksums-manifest.txt) | EFI 全量文件 sha256 清单 |
 | [scripts/glan-monitor.sh](scripts/glan-monitor.sh) | 有线网卡 / AMT / 关机状态监测脚本 |
+| [patches/wex-0.8.7-hdmi-rgb8-edid.patch](patches/wex-0.8.7-hdmi-rgb8-edid.patch) | **HDMI 花屏修复补丁**（WhateverXe 0.8.7 源码级，可复现自编译 kext） |
 | [EM7430 蜂窝驱动（独立项目）](https://github.com/ppphp2218/em7430-macos-cellular) | WWAN 上网 + 短信的用户态驱动栈（✅ 已实装可用，不涉及 EFI/kext） |
 
 > 建议先读 HISTORY 定位自己卡在哪个阶段，再按本 README 的最终配置落地。
@@ -27,6 +28,7 @@
 | 引导 | OpenCore **1.0.5 RELEASE**（含 OpenRuntime/OpenHfsPlus/ResetNvramEntry；12-09 从 DEBUG 整套切换） |
 | SMBIOS | MacBookPro15,4 |
 | 显卡加速 | Iris Xe QE/CI 正常，Metal 2 ✅ |
+| 外接显示（机身 HDMI） | ✅ 可用（1920×1080@60Hz，镜像/扩展正常）——需自编译补丁版 WhateverXe，见专节 |
 | 系统盘 | WDC PC SN530 256G NVMe（原 USB 硬盘盒测试盘已迁移完成）✅ TRIM 正常 |
 
 ## 硬件规格
@@ -58,6 +60,7 @@ Failure after last point of entry to sleep`，12 次开机 `Sleep/Wakes since bo
 [docs/HISTORY.md §10](docs/HISTORY.md)。
 ✅ 电池电量・✅ 关机（前提：网卡双层屏蔽在位，见 ⛔ 节）・✅ NVMe TRIM
 ✅ WWAN EM7430 蜂窝上网 + 短信（用户态方案，详见下方专节）
+✅ 外接显示器（机身 HDMI）—— 镜像 / 扩展 / 分辨率切换正常（详见下方专节）
 
 ❌ 有线网卡 I219-V —— **必须屏蔽（固件层铁律，2026-12-11 实验证实）**：这台机器的
 AMT/ME 有问题且 BIOS 无法关闭，永久占用 PHY 侧带权限 → IntelMausi 只能半死态加载
@@ -93,11 +96,88 @@ EM7430 已通过独立项目 **[em7430-macos-cellular](https://github.com/ppphp2
   WWAN 驱动，不做 CoreTelephony 集成），创建 utun 需 root。本机 S3 固件级不可用，
   睡眠/重启后需重新连接蜂窝链路。
 
+## 外接显示器 HDMI（✅ 已修复可用，需自编译补丁版 WhateverXe）
+
+机身 HDMI 接显示器（实测红米 **Mi Monitor XMI3002**，VendorID `0x61A9` / ProductID `0x3002`）
+原本**满屏花色**：UI 布局、文字、鼠标光标全部正常显示，只有颜色是错乱的——
+这是「链路已通、色彩编码错」的典型特征，**不是线序/分辨率/驱动加载问题**。
+
+**根因（上游 WhateverXe issue #268 反汇编 `AppleIntelTGLGraphicsFramebuffer` 确认）**：
+
+| # | 缺陷 | 后果 |
+|---|---|---|
+| 1 | `SetupParams` 在 `config[2]==2`（TMDS）时**跳过**色彩深度/编码/colorimetry 设置 | 帧缓冲按 RGB 写入，显示器按 YCbCr 解码 → 全屏色相错乱 |
+| 2 | `getPlatformSupportedPixelEncoding()` 仍报 `0xf`（全支持） | AGDP 放心地选 YCbCr 4:4:4 / 10bpc，与 #1 叠加成灾 |
+| 3 | HDMI TMDS 时钟计算器硬编码 `pixel_clock × 5`（只对 8bpc 成立） | 10bpc 时 PLL 失配（日志 `linkSymbolClock=0`） |
+| 4 | 驱动不写 SCDC（`0x54`/`0xA8`） | >340MHz 模式无法加扰，HDMI 2.0 高刷模式必然失败 |
+
+而显示器 EDID 恰好把这些能力**全都声明了**：CTA misc `0xF1`（YCbCr 4:4:4 + 4:2:2）、
+HDMI VSDB `0xB8`（30/36bit + Y444）、HF-VSDB（600MHz + SCDC present）。
+
+**修复 = 在内核读 EDID 的那一层把能力「劝退」**：移植上游
+`fix/hdmi-8bit-rgb-edid` 分支的 `HDMIEDID::sanitizeBlock`，hook
+`AppleIntelPort::getDDCBlock`，把 TMDS 口的 EDID 净化成 **8-bit RGB、≤340MHz**
+（>340MHz 的 DTD 折半保留，所以仍有 1080p100/120Hz 可用）。
+由新增 boot-arg **`-wex-hdmi-rgb8`** 显式开启，不加参数时行为与原版完全一致。
+
+**前置条件（容易漏）**：净化分支只在 `cfg[2]==2`（TMDS）时触发，而这依赖
+DeviceProperties 里的 `tgl-hdmi-wiring` 把机身 HDMI 对应的 DDI 配成 TMDS——
+取证为 `TGLHDMIBPortConfig` 第 3 个 dword = `2`。**这两者是一套，缺一不可。**
+
+> ⛔ **不要走 `/Library/Displays/Contents/Resources/Overrides/` 系统 EDID override**：
+> 实测无效。内核经 `getDDCBlock` 走 GMBus **直读显示器硬件 EDID** 交给 AGDP，
+> 完全绕过 WindowServer 那一层 override。取证：装了 override 并重启后，
+> `TGLWEGPort1DDCBase` 里记录的仍是原始 EDID（video input `0x80`、CTA misc `0xF1`）。
+> 上游 #284（同为 8086:9A49 + WEX 0.8.7 + 小米显示器）报告了同样结论。
+
+**自编译方法**（本仓库 EFI 内的 `WhateverXe.kext` 即此补丁版，
+sha256 `4ab011423664aab514d1c605cd44664d80a77099e75aa2bc22a367db999e98b6`）：
+
+```bash
+# 依赖：Xcode Command Line Tools（用 xcrun clang++ 构建内核 kext）
+curl -L -o wx-main.tar.gz https://codeload.github.com/b00t0x/WhateverXe/tar.gz/refs/heads/main
+tar xzf wx-main.tar.gz && cd WhateverXe-main
+patch -p1 < /path/to/patches/wex-0.8.7-hdmi-rgb8-edid.patch     # 本仓库补丁
+# MacKernelSDK（内核头文件）——注意 raw.githubusercontent.com / objects.githubusercontent.com
+# 在大陆网络下常超时，用 codeload.github.com 取源码 tarball 而非 release zip
+curl -L -o MacKernelSDK.tar.gz https://codeload.github.com/acidanthera/MacKernelSDK/tar.gz/refs/heads/master
+tar xzf MacKernelSDK.tar.gz && mv MacKernelSDK-master MacKernelSDK
+# Lilu 1.7.2 源码树按 release-zip 布局组装（务必 cp -RL 解引用符号链接，
+# 否则 Headers/hde64.h 等断链，编译报 file not found）
+#   → Lilu.kext/Contents/Resources/{Headers,Library}
+python3 tools/build.py --release     # 产物在 build/
+python3 tools/test.py                # 回归：228 passed / 0 failed
+```
+
+**验收取证**（重启并插上显示器后，无需 sudo）：
+
+```bash
+ioreg -l -w 0 | grep -E 'TGLHDMIEDID|TGLWEGPort1DDC|TGLHDMIBPortConfig'
+```
+
+| 判据 | 含义 | 实测值 |
+|---|---|---|
+| `TGLHDMIEDIDBase` = `{1,1,1,1}` | 净化分支已触发且 modified=1 | ✅ |
+| `TGLHDMIEDIDExtension` = `{1,2,1,1}` | 扩展块同样被净化 | ✅ |
+| `TGLWEGPort1DDCBase` 第 20 字节 | video input `80` → **`a2`**（EDID 1.4 / 数字 / 8bpc） | ✅ |
+| `TGLWEGPort1DDCExtension` CTA misc | `f1` → **`c1`**（YCbCr 位已清） | ✅ |
+| Range Limits 最大像素时钟 | 压到 **340MHz**（`0x22`×10） | ✅ |
+| `TGLHDMIBPortConfig[2]` | = `2`（TMDS，补丁触发前置） | ✅ |
+| `system_profiler SPDisplaysDataType` | Mi Monitor `Online: Yes`、1920×1080@60Hz | ✅ |
+
+**已知取舍**：净化后显示器以 RGB 8-bit 工作，>340MHz 的原生模式
+（本机 EDID 里的 495MHz/1080p200Hz、581MHz/1080p240Hz）被折半成 100/120Hz，
+因此**最高可用刷新率约 120Hz**，HDR 不可用。这是 TGL TMDS 路径缺 SCDC/10bpc 支持
+下的正确折中——要么色彩正常，要么高刷，二者当前不可兼得。
+
+完整排查过程、取证数据与弯路见 [docs/HISTORY.md §10](docs/HISTORY.md)，
+速查见 [docs/TROUBLESHOOTING.md §⑯](docs/TROUBLESHOOTING.md)。
+
 ## 当前 boot-args（每个都有存在意义，别乱删）
 
 ```
 -allow3d -disablegfxfirmware -wex-tgl-edp-keep alcid=3 alcverbs=1
--sstdmiclayout=1 -btleadv debug=0x100 keepsyms=1 -wex-blfix
+-sstdmiclayout=1 -btleadv debug=0x100 keepsyms=1 -wex-blfix -wex-hdmi-rgb8
 ```
 
 | 参数 | 作用 | 删了会怎样 |
@@ -112,6 +192,7 @@ EM7430 已通过独立项目 **[em7430-macos-cellular](https://github.com/ppphp2
 | `debug=0x100` | 内核 panic 时 halt（保留，供事后抓崩溃） | **别删**——删了 panic 时不 halt，难定位；OC 层日志已由 config `Target=0` 关闭，两者不是一回事 |
 | `keepsyms=1` | panic 保留符号 | **别删**——读不了崩溃日志的符号化 |
 | `-wex-blfix` | WhateverXe 背光修复 | **亮度滑条立刻变灰，无替代** |
+| `-wex-hdmi-rgb8` | **本机自编译补丁专用**：在 `getDDCBlock` 层把 HDMI TMDS 口的 EDID 净化为 8-bit RGB / ≤340MHz | **机身 HDMI 外接显示器满屏花色**（见上方专节）；⚠️ 对官方原版 WhateverXe 无效，必须配合补丁版 kext |
 
 ⚠️ **已移除且不要加回**：`-vi2c-force-polling` —— I2C0/TPD0 时代拐杖，会让触摸板钉死 8ms 轮询卡顿。移除后 VoodooI2C 走 GPIO 中断，若注册失败有自动轮询回退。
 
@@ -150,7 +231,8 @@ EFI/
 ## Kexts（25 个启用）
 
 Lilu 1.7.2 → CpuTscSync 1.1.2 → VirtualSMC 1.3.8 → SMCProcessor → ECEnabler →
-SMCBatteryManager → WhateverXe 0.8.7（改版，含 blfix）→ BrightnessKeys 1.0.3 →
+SMCBatteryManager → WhateverXe 0.8.7（**改版自编译：含 blfix + HDMI RGB8 EDID 净化补丁**，
+见 [patches/](patches/wex-0.8.7-hdmi-rgb8-edid.patch)）→ BrightnessKeys 1.0.3 →
 AMFIAnchor 0.1.2 + Injector → AppleALC 1.9.8 → IntelSSTDMIC 1.0.4 → IntelMausi 1.0.8 →
 IntelBluetoothFirmware 2.5.4 → BlueToolFixup 2.7.3 → BTLEAdvFixup-Sequoia 0.9.11 →
 ForbiddenItlwm 0.5.1（**不是** itlwm/AirportItlwm，三者互斥）→ VoodooPS2Controller 2.3.7 →
@@ -234,6 +316,12 @@ AppleIntelTGLGraphicsFramebuffer 16.0.32 等 GPUBundles）版本错配**——12
 > 排查此类“界面卡死/花屏 panic”时，先 `kextstat | grep -i whatever` 看内核版本，再
 > `pkgutil --pkg-info org.b00t0x.WhateverXe.Common` 看载荷版本，两者对不上就是它。
 
+> 📌 2026-12-11 补充：当前内核 kext 是**自编译补丁版**（HDMI RGB8 EDID 净化，
+> 见上方外接显示器专节），版本号仍为 **0.8.7**，与已配对的用户态载荷
+> **0.4.6** 兼容，无需重装 Graphics pkg。`AppleIntelTGLCompat.kext` 未改动（仍 0.8.1）。
+> 注意区分两个「花屏」：**版本错配**是界面卡死 + GPU hang panic；**HDMI 色彩编码错**
+> 是只在外接屏上满屏花色、系统照常运行——别把后者当成又一次版本错配去折腾载荷。
+
 ## Booter/Kernel/UEFI Quirks（二分法调试出来的，勿改）
 
 **Booter（ExitBootServices 挂起解法）**：AvoidRuntimeDefrag + DevirtualiseMmio +
@@ -259,6 +347,7 @@ config.plist 的 `PlatformInfo → Generic`，否则 iMessage/Handoff 等服务�
 
 - [Acidanthera](https://github.com/acidanthera) — OpenCore / Lilu / VirtualSMC / AppleALC / WhateverGreen*
 - [b00t0x](https://github.com/b00t0x/WhateverXe) — TGL Iris Xe 显卡支持核心
+- [xtadg](https://github.com/xtadg) — WhateverXe `fix/hdmi-8bit-rgb-edid` 分支的 `HDMIEDID::sanitizeBlock`，本机 HDMI 花屏修复补丁的来源（见 [patches/](patches/) 与上游 issue #268）
 - [1Revenger](https://github.com/1Revenger) — IntelSSTDMIC
 - [zxystd](https://github.com/zxystd) — IntelBluetoothFirmware / itlwm 系
 - [VoodooI2C](https://github.com/VoodooI2C/VoodooI2C) — 触摸板基础

@@ -25,6 +25,7 @@
 | 8 | 12-07 00~03 | Preserve the fixes | Froze after redoing SSDTs | Byte-for-byte DSDT restoration + ESP write protection | ✅ |
 | 9 | 12-08 ~ 12-11 | Stable operation | GPU hang, wired NIC, no power-off on shutdown, S3 sleep | Payload pairing, GLAN two-layer shield, AMT conclusion, S3 = firmware-level unavailable | ✅ |
 | 10 | 12-11 | WWAN EM7430 cellular working | User-space stack (no EFI/kext changes) | [em7430-macos-cellular](https://github.com/ppphp2218/em7430-macos-cellular): MBIM/NCM data + SMS | ✅ |
+| 11 | 12-11 | **External HDMI display full of wrong colors** | Monitor advertises YCbCr/10bpc, WEX TGL TMDS path sets no color encoding; system override bypassed by the kernel | Self-built patch sanitizes the EDID at the `getDDCBlock` layer (8-bit RGB ≤340MHz) + `-wex-hdmi-rgb8`; mirroring/extended/resolution all fine | ✅ |
 
 > **Causality in one line**: the "stuck halfway" throughout November was neither graphics nor
 > kext count — it was **the stock DSDT aborting its own load**; only after the 12-05 DSDT fix
@@ -474,6 +475,7 @@ first run (below), so the final sync was done manually with individual `cp` comm
 | 12-09~10 | UI freeze / GPU hang / gpuRestart storm | **WEX kernel 0.8.7 + payload 0.4.4 mismatch** → payload upgraded to **0.4.6** | ✅ |
 | 12-11 | Wired NIC "cable freezes machine" exonerated + AMT defect conclusion | Freeze was actually WEX mismatch; but AMT/ME holds PHY authority → IntelMausi `!registered` half-dead → **stalls shutdown** | ✅ |
 | 12-11 | Swapped to internal NVMe (WDC SN530) + NVMeFix | Deep-sleep wake problem disappeared with USB→NVMe migration | ✅ |
+| 12-11 | **External HDMI display full of wrong colors** (dedicated subsection below) | Cause = monitor EDID advertises YCbCr/10bpc/HDMI2.0 while the WEX TGL TMDS path sets no color encoding and hardcodes the TMDS clock ×5; system EDID override **proved ineffective** (kernel bypasses it) → self-built patch sanitizes the EDID at the `getDDCBlock` layer + `-wex-hdmi-rgb8` | ✅ |
 
 ### S3 Sleep Investigation Conclusion (12-09 02:43~03:23)
 
@@ -573,6 +575,171 @@ risk control. See [TROUBLESHOOTING §14](TROUBLESHOOTING_EN.md).
 `FACP GAS cleared + bit21 cleared` (ACPI Patch) + `SSDT-S5USB2` + `SSDT-GPRW`
 **plus** `GLANOFF + poison` (to avoid half-dead IntelMausi stalling shutdown) ✅
 
+### ★ External HDMI Display Full of Wrong Colors (12-11, ✅ resolved)
+
+#### Symptom (characterization is step one, and the most important step)
+
+A Redmi monitor (Mi Monitor XMI3002, `0x61A9:0x3002`) on the built-in HDMI port showed
+**every color scrambled**, yet:
+
+- UI layout, text and icons rendered **perfectly**, geometry correct
+- **Mouse cursor visible and tracking**
+- Monitor detected, handshake fine, shown as online in `system_profiler`
+
+> User's words: "It does output an image, only the colors are scrambled. The UI shows,
+> the mouse cursor is visible — it's just that all colors are wrong."
+
+**That one sentence rewrites the failure from "link broken" to "link fine, color encoding
+wrong."** A cable-order / resolution / bandwidth / driver-load problem shows up as black
+screen, no signal, snow, tearing or dropout — not "geometry perfect, colors scrambled".
+Scrambled colors = the pixel encoding written to the framebuffer does not match the color
+space the sink decodes with (typically RGB written, decoded as YCbCr).
+
+#### Forensics 1: dig the monitor's real EDID out of the driver's DDC diagnostic stream
+
+`ioreg`'s `TGLWEGPort1DDCBase` / `TGLWEGPort1DDCExtension` record the 128-byte hardware
+EDID the kernel's `AppleIntelPort::getDDCBlock` actually read (a diagnostic property built
+into WhateverXe 0.8.7). Parsed result — **the monitor advertises every "dangerous" capability**:
+
+| EDID field | Value | Meaning |
+|---|---|---|
+| Base block video input (byte 20) | `0x80` | EDID 1.3, digital input, **no bit depth declared** |
+| CTA extension misc (byte 3) | **`0xF1`** | bit5 YCbCr 4:4:4 + bit4 YCbCr 4:2:2 **both on** |
+| HDMI VSDB (`00:0C:03`) cap | **`0xB8`** | DC_30bit + DC_36bit + DC_Y444 |
+| HDMI Forum VSDB (`C4:5D:D8`) | 600MHz + **SCDC present** | HDMI 2.0 high bandwidth + scrambling required |
+| Monitor Range Limits | maxV 240Hz, maxClk **600MHz** | Claims support far beyond 340MHz |
+| CTA DTDs | **495MHz**(1080p200) / **581MHz**(1080p240) | Two detailed timings above 340MHz |
+
+#### Forensics 2: matches the driver defects confirmed by upstream issue #268 disassembly
+
+Upstream [WhateverXe issue #268](https://github.com/b00t0x/WhateverXe/issues/268) disassembled
+`AppleIntelTGLGraphicsFramebuffer`; its findings match this machine **item by item**:
+
+| # | Defect | Consequence |
+|---|---|---|
+| 1 | `SetupParams` **skips** color depth / encoding / colorimetry in the `config[2]==2` (TMDS) branch | Framebuffer written RGB, sink decodes YCbCr → screen-wide hue scrambling with correct geometry |
+| 2 | `getPlatformSupportedPixelEncoding()` still returns `0xf` (claims full support) | AGDP confidently selects YCbCr 4:4:4 / 10bpc, compounding with #1 |
+| 3 | HDMI TMDS clock calculator **hardcodes `pixel_clock × 5`** (valid only for 8bpc) | PLL mismatch at 10bpc; measured here: `fActiveNumberOfLanes=0, linkSymbolClock=0, PixelClock=148500000` |
+| 4 | Driver **never writes SCDC** (registers `0x54` / `0xA8`) | Modes above 340MHz cannot be scrambled; HDMI 2.0 high refresh always fails |
+
+Cross-validated against upstream issues: **#284** (Dynabook G83, same `8086:9A49`, same WEX
+0.8.7, same Xiaomi-brand monitor, HDMI color corruption with override ineffective) and
+#155 (same generation, tagged `locally-reproducible`).
+
+#### Dead end: `/Library/Displays` system EDID override ❌ disproved
+
+The first instinct was a system-level EDID override (`/Library/Displays/Contents/Resources/
+Overrides/DisplayVendorID-61a9/DisplayProductID-3002`, 256B hand-sanitized). Installed with
+`sudo`, permissions `root:wheel`, rebooted and retested — **colors still fully scrambled**.
+
+**Why it cannot work (mechanism + evidence)**:
+
+```
+WindowServer path: /Library/Displays/.../Overrides  → affects the user-space display stack only
+Kernel path:       AppleIntelPort::getDDCBlock → GMBus → raw hardware EDID → AGDP
+```
+
+AGDP picks YCbCr/10bpc on the **kernel path**, while the override only lives at the
+user-space layer; the two never meet. Hard evidence: after installing the override and
+rebooting, `TGLWEGPort1DDCBase` still held the **raw hardware EDID** (video input `0x80`,
+CTA misc `0xF1`) — not one byte changed. The upstream #284 reporter independently reached
+the same conclusion.
+
+> ⚠️ Lesson (transferable): **to know whether an EDID change really took effect, do not look
+> at the display's name/resolution in System Settings — look at kernel-side forensic
+> properties.** This machine was lucky to have `TGLWEGPort1DDC*`; without that diagnostic
+> stream it is easy to keep redoing the override file forever, never knowing it is bypassed.
+
+#### Fix: act at the kernel layer where the EDID is read (✅ verified on real hardware)
+
+Ported `HDMIEDID::sanitizeBlock` from upstream branch `fix/hdmi-8bit-rgb-edid` (author xtadg,
+commit `aa9ddc271972`) and hooked `AppleIntelPort::getDDCBlock` — the **only effective
+interception layer** per #268/#284:
+
+| Change | Content |
+|---|---|
+| `WhateverXe/kern_hdmi_edid.hpp` | New, 230 lines: normalizes the base block to EDID 1.4 / 8-bit (video input → `0xA2`), clears YCbCr bits, **halves and keeps** DTDs above 340MHz, clamps Range Limits to 340MHz; in the CTA extension clears misc `0x30`, strips deep-color / HF-VSDB / HDR blocks and re-compacts |
+| `kern_xe.cpp` ×4 | `#include` + flag variable + `checkKernelArgument("-wex-hdmi-rgb8")` + sanitize branch inside `wrapTGLPortDDC` |
+| `tests/fixtures/boot_argument_names.json` | Registers the new boot-arg (otherwise the `set(names) == used - external` assertion in `tests/boot_arguments.py` fails) |
+
+Key design: **opt-in flag + TMDS condition as two gates**
+
+```cpp
+if (!r && data && tglHDMIRGB8EDID && cfg && cfg[2] == 2) {
+    const bool modified = HDMIEDID::sanitizeBlock(block, data, 128);
+    ...  // TGLHDMIEDIDBase / TGLHDMIEDIDExtension = {1, block, id, modified}
+}
+```
+
+- Without `-wex-hdmi-rgb8` behavior is **identical to stock** (zero risk, instant rollback)
+- Sanitizes only when `cfg[2]==2` (TMDS) — does not touch the internal eDP panel or DP
+- New `TGLHDMIEDID*` diagnostic properties: the `modified` field makes "did the patch
+  actually fire" directly observable
+
+**⚠️ Prerequisite dependency (the easiest thing to miss)**: the sanitize branch requires
+`cfg[2]==2`, and that TMDS configuration comes from the `tgl-hdmi-wiring` DeviceProperties
+injection — verified as `TGLHDMIWiringApplied=2` and
+`TGLHDMIBPortConfig = <01000000 02000000 [02000000] ...>`.
+
+> 📌 Causality reversal: in the previous debugging round `tgl-hdmi-wiring` was judged
+> "apparently ineffective" (attaching a monitor still produced scrambled colors) and was
+> nearly rolled back. In fact it is the **required precondition** for this patch to fire —
+> the wiring was already right (TMDS configured), only the color encoding was missing.
+> **Do not rush to revert a variable you changed earlier; it may be the foundation of the
+> fix that comes next.**
+
+#### Build and validation
+
+```
+Fetch source tarball from codeload.github.com (objects.githubusercontent.com times out
+  from mainland China)
+  → patch -p1 < wex-0.8.7-hdmi-rgb8-edid.patch
+  → MacKernelSDK (kernel headers)
+  → Assemble the Lilu 1.7.2 source tree into release-zip layout, MUST use cp -RL to
+      dereference symlinks (otherwise Headers/hde64.h → ../../hde/hde64.h breaks)
+  → python3 tools/build.py --release
+  → python3 tools/test.py     # 228 passed / 0 failed
+Resulting WhateverXe.kext sha256 = 4ab011423664aab514d1c605cd44664d80a77099e75aa2bc22a367db999e98b6
+```
+
+#### Acceptance data (12-11 real hardware, all ✅)
+
+| Check | Expected | Measured |
+|---|---|---|
+| boot-args | contains `-wex-hdmi-rgb8` | `... -wex-blfix -wex-hdmi-rgb8` ✅ |
+| `TGLHDMIEDIDBase` | modified=1 | `<01,00.. 01,00.. 01,00.. [01],00..>` = `{1,block=1,id=1,modified=1}` ✅ |
+| `TGLHDMIEDIDExtension` | modified=1 | `{1,block=2,id=1,modified=1}` ✅ |
+| `TGLWEGPort1DDCBase` byte 20 | `80` → `a2` | `0e240104`**`a2`**`361f78` ✅ |
+| `TGLWEGPort1DDCExtension` CTA misc | `f1` → `c1` | `0203 2e`**`c1`**`48` ✅ |
+| Range Limits maxClk | clamped to 340MHz | `fd 0030 f00f ff`**`22`**`000a` (`0x22`×10=340) ✅ |
+| `TGLHDMIBPortConfig[2]` | =2 (TMDS precondition) | `02000000` ✅ |
+| `system_profiler` | external display online | `Mi Monitor: 1920×1080@60Hz, Online: Yes` ✅ |
+| **Eyeball** | colors normal | **colors normal; mirroring / extended / resolution switching all usable** ✅ |
+
+#### Known trade-offs
+
+After sanitization the monitor runs at **RGB 8-bit**; native modes above 340MHz
+(495MHz/200Hz, 581MHz/240Hz) are halved to 100Hz / 120Hz, so **max usable refresh is ~120Hz
+and HDR is unavailable**. This is the correct compromise given the TGL TMDS path's missing
+SCDC / 10bpc support: correct colors or high refresh — not both, for now. (Note that
+`system_profiler` reporting `Framebuffer Depth: 30-Bit Color (ARGB2101010)` is the
+**internal compositing precision**, not the TMDS bit depth on the wire — no contradiction.)
+
+#### Methodology distilled
+
+1. **"Outputs an image but colors are wrong" ≠ "outputs no image"** — the former is an
+   encoding-negotiation problem, the latter a link problem; mischaracterizing wastes rounds.
+2. **Any EDID fix must confirm its interception layer**: the system override only affects
+   user space; the kernel reads the hardware EDID over GMBus, and the two do not meet.
+   Judge effectiveness from kernel-side forensic properties, not from System Settings.
+3. **Disassembly conclusions in upstream issues are extremely valuable**: #268 named all four
+   defects directly, saving dozens of hours of reverse engineering; an issue with the same
+   model + same driver version + same monitor brand (#284) is practically the answer.
+4. **Make changes opt-in with a condition gate** so failure costs nothing to roll back, and add
+   a diagnostic property so "did the patch fire" becomes something you read, not guess.
+5. **Do not rush to revert a variable you changed earlier** — `tgl-hdmi-wiring` was once
+   judged "ineffective" and turned out to be the foundation of the later fix.
+
 ### Distilled Methodology (reusable)
 1. If symptoms persist after shielding a piece of hardware ⇒ that hardware is at least not the
    sole culprit.
@@ -625,3 +792,6 @@ risk control. See [TROUBLESHOOTING §14](TROUBLESHOOTING_EN.md).
    falsely reports 3 `Missing key HideVerbose` on a 1.0.5 config); newer `iasl` produces ASL+
    syntax that older versions cannot compile back (many 6126 syntax errors), so "byte patch
    instead of recompiling" both avoids ACPICA compatibility risk and sidesteps tool-version limits.
+8. For "external display outputs an image but every color is scrambled" → read the HDMI
+   subsection in §10: **do not attempt a system EDID override** (the kernel bypasses it);
+   go straight to `-wex-hdmi-rgb8` + the patched kext, and confirm `tgl-hdmi-wiring` is in place.
