@@ -46,7 +46,13 @@
 
 ✅ 显卡加速（QE/CI）・✅ 亮度滑条・✅ Fn 亮度键・✅ 触摸板（GPIO 中断模式，顺滑）
 ✅ 指点杆・✅ 键盘・✅ WiFi・✅ 蓝牙・✅ 麦克风・✅ 扬声器/耳机
-✅ 电池电量・✅ 睡眠/唤醒（内置 NVMe 后）・✅ 关机（前提：网卡双层屏蔽在位，见 ⛔ 节）・✅ NVMe TRIM
+❌ 睡眠（S3）—— **固件级不可用（12-09 定论）**：InsydeH2O 2.47 按 Modern Standby (S0ix)
+设计，S3 唤醒路径无实现——睡眠后按电源键 = 整机复位重启（`0x0000001F EFI/Bootrom
+Failure after last point of entry to sleep`，12 次开机 `Sleep/Wakes since boot` 全 0）。
+同平台 Acer Swift 3 / Dell Latitude 5320（TGL）报同样症状，平台通病。**勿再当配置问题
+排查**；替代方案：pmset 永不自动睡眠（`sleep 0`、关屏独立可用），合盖请直接关机。详见
+[docs/HISTORY.md §8](docs/HISTORY.md)。
+✅ 电池电量・✅ 关机（前提：网卡双层屏蔽在位，见 ⛔ 节）・✅ NVMe TRIM
 
 ❌ 有线网卡 I219-V —— **必须屏蔽（固件层铁律，2026-12-11 实验证实）**：这台机器的
 AMT/ME 有问题且 BIOS 无法关闭，永久占用 PHY 侧带权限 → IntelMausi 只能半死态加载

@@ -62,6 +62,16 @@ pkgutil --pkg-info org.b00t0x.WhateverXe.Common   # 用户态载荷版本
 两者版本错配（0.8.7 内核 + 0.4.4 载荷）→ AppleIntelTGLGraphics GPU hang → 界面 freeze/panic。
 **内核 kext 与 Graphics pkg 必须配套升级**（当前 0.8.7 + 0.4.6 已配对验证）。
 
+**⑬ 睡眠后变重启（S3 固件级不可用，2026-12-09 定论）**：手动睡眠/合盖后电源灯呼吸闪
+（确进 S3），但按电源键 = 整机复位冷启动进 OC。日志铁证：`Failure during sleep:
+0x0000001F : EFI/Bootrom Failure after last point of entry to sleep`；12 次开机
+`Sleep/Wakes since boot` 全 0。根因：InsydeH2O 2.47 按 S0ix Modern Standby 设计，固件
+声明 S3（`_S3_` 存在）但无可用 resume 实现；macOS 不支持 S0ix，两头落空。同平台 Acer
+Swift 3 / Dell Latitude 5320（TGL）同样症状。**勿再当配置问题排查、勿再换驱动试**
+（GPU 无辜，失败发生在 EFI 阶段）。替代方案：pmset `sleep 0` 永不自动睡眠 + 关屏独立
+可用；合盖场景直接关机。注意与 ⑨「长睡不醒」区分：⑨ 是换盘前特定观察，与 S3 定论
+的关系见 HISTORY.md §8。
+
 ## 版本错配深挖（ADR 级结论）
 
 WhateverXe 采用「Lilu 内核补丁 + 用户态 GPU bundle 载荷」双组件架构：

@@ -17,7 +17,7 @@
 | 5 | 12-06 | 修触摸板/关机/声卡/电池 | VoodooI2C 不认 TGL-LP、`_PTS` 补丁打错对象 | 换 master 构建 + opcode 精确补丁 + 动态 PMCSR | ✅ |
 | 6 | 12-06 晚 | 一并修 FACP S0ix | 苹果标 → 黑屏 → 重启 | **ACPI Add 加载 FACP = 双表崩溃** | ❌ 方案作废 |
 | 7 | 12-07 00~03 | 保住修复进展 | 进度条卡一半（重做 SSDT 后） | DSDT 逐字节复原 + ESP 写入受 Windows 保护 | ✅ |
-| 8 | 12-08 ~ 12-11 | 稳定运行 | GPU hang 风暴、有线网卡、关机不下电 | 载荷配对、GLAN 双层屏蔽、AMT 缺陷定论 | ✅ |
+| 8 | 12-08 ~ 12-11 | 稳定运行 | GPU hang 风暴、有线网卡、关机不下电、**S3 睡眠定论** | 载荷配对、GLAN 双层屏蔽、AMT 缺陷定论、**S3 = 固件级不可用（睡眠即重启）** | ✅ |
 
 ---
 
@@ -249,10 +249,51 @@ AML 层把 `a0 1e 93 54 50 44 4d 00` 改为 `a0 1e 93 00 00 a3 a3 a3`
 | 12-08 | 有线网卡 ACPI 层屏蔽 `SSDT-GLANOFF` | `_SB.PC00.GLAN._STA=0` | ✅ |
 | 12-09 19:44 | DeviceProperties 毒药 `Pci(0x1f,0x6)` → `ffffffff` | 与 GLANOFF **双层缺一不可** | ✅ |
 | 12-09~10 | 界面卡死 / GPU hang / gpuRestart 风暴 | **WEX 内核 0.8.7 + 载荷 0.4.4 错配** → 升载荷 **0.4.6** | ✅ |
+| 12-09 02:43~03:23 | **S3 睡眠排查定论**（详见下文专节） | 固件为 Modern Standby 机型，**S3 唤醒 = 整机复位重启**，固件级不可修 | ✅ 定论 |
 | 12-11 | 有线网卡「插网线卡死」平反 + AMT 缺陷定论 | 卡死真凶是 WEX 错配；但 AMT/ME 占 PHY 权限 → IntelMausi `!registered` 半死态 → **拖住关机** | ✅ |
 | 12-11 | 换内置 NVMe（WDC SN530）+ NVMeFix | 深度睡眠唤醒问题随 USB→NVMe 迁移自动消失 | ✅ |
 
+### S3 睡眠排查定论（12-09 02:43~03:23，深夜自主排查全记录）
+
+**现象**：系统里手动点击睡眠后机器「彻底睡死」（电源灯呼吸闪烁 = 确实进入 S3），但屏幕
+点不亮；再按电源键，机器「卡一下」后直接进入 OC 引导界面——不是唤醒，是**复位重启**。
+
+**取证链**（pmset + 睡眠日志 + FADT/DSDT 解析）：
+
+| 证据 | 内容 |
+|---|---|
+| 睡眠日志（02:37:47 那次） | `Entering Sleep state due to 'Software Sleep pid=162'` → 28s 后 `PM Client Acks [com.apple.apsd timed out(28006 ms)]` → **`Failure during sleep: 0x0000001F : EFI/Bootrom Failure after last point of entry to sleep`** |
+| 复位实锤 | `kern.boottime` 与失败时间戳**同一秒**（02:39:11）；`last` 显示 02:39 是 reboot 且**前面没有 shutdown 记录** |
+| 从未唤醒过 | 12 次开机的 `Sleep/Wakes since boot` 全部为 **0**——装机至今**一次都没成功唤醒** |
+| sleepimage | `/var/vm/sleepimage` 时间戳正是 02:39（睡眠失败那一刻），说明内存镜像已写盘（当时 `hibernatemode=3`），随后固件层复位 |
+| FADT（OEMID=FUJ, Rev 6.1） | **Flags bit21 `LOW_POWER_S0_IDLE_CAPABLE=True`**（固件按 S0ix 现代待机设计）；`Preferred_PM_Profile=2`（Mobile）；传统 `PM1a_CNT=0`，只有 64 位 `X_PM1a_CNT`=SystemIO 0x1804 |
+| DSDT | `_S3_` 对象存在（`SS3_`=1，SLP_TYPa=5）——固件**声明**支持 S3 |
+
+**结论（固件级）**：固件**声明**支持 S3，但实际**没有可用的 S3 resume 实现**——macOS 写
+SLP_TYP=5 进 PM1a_CNT 后，固件不跳回 FACS 的 `FirmwareWakingVector`，而是整机复位。
+macOS 不支持 S0ix，两头落空。**这台 U9311 无法实现传统睡眠（合盖秒醒），是固件级硬限制。**
+
+**同平台交叉验证**（证明是 TGL 平台通病，不是本机个案）：
+- Reddit：Acer Swift 3 SF314-511（TGL i7-1165G7 + Iris Xe + WhateverXe 0.8.2 + Sequoia 15.8.1）报**一字不差**的同一错误 `0x0000001F : EFI/Bootrom Failure`，楼主结论「OEM Insyde/Phoenix BIOS on this Intel Evo model appears to lack working S3 resume support entirely」；试遍 DisableRtcChecksum、hibernatemode 0、清 SSDT、S0ixStandby，S3 唤醒仍然重启
+- 远景论坛：Dell Latitude 5320（TGL）——「睡眠现有两种：1. 只关闭屏幕其他还在运行（默认）；2. 睡眠全部关闭，但唤醒变成重启」
+
+**修正一个旧结论**：「WXE 显卡休眠没法驱动」的判断**不准确**——实测 Metal 设备功能正常、
+`setGPURole` 失败 0 次，且失败发生在 `after last point of entry to sleep`（EFI 阶段，此时
+显卡驱动早已卸载），GPU 与复位**无因果**。config 里两条 FACP 补丁（清 bit21、清
+SLEEP_CONTROL GAS）方向正确，正是在硬碰这个问题。
+
+**受影响范围**：手动睡眠/合盖睡眠均不可用（睡眠=重启）；屏幕关闭正常（`displaysleep`，
+关屏 ≠ 睡眠，两套独立计时器）；S4 休眠方案脚本曾备好（`sleep_s4_hibernate_apply.sh`，
+合盖写盘关机、开盖恢复会话但耗时数十秒）但用户明确**不再折腾**；替代方案为 pmset
+禁自动睡眠（`sleep 0`）+ 需要时手动关机。
+
+**遗留风险（当时记录）**：`disablesleep` 未设 1 时**合盖仍会触发睡眠→变重启**，存在
+「合盖入包 → 复位重启 → OC 菜单停 30s（Timeout=30）→ 自动进系统 → 包内全速运行发热」
+甚至重启循环耗干电池的风险。是否已设 `pmset -a disablesleep 1`：**待补充**（12-09 会话
+记录了建议但未见执行确认）。
+
 ### 关机「四件套」（缺一不可）
+
 `FACP GAS 清零 + bit21 清除`（ACPI Patch）+ `SSDT-S5USB2` + `SSDT-GPRW`
 **外加** `GLANOFF + 毒药`（避免半死 IntelMausi 拖住关机流程）✅
 
@@ -275,6 +316,8 @@ AML 层把 `a0 1e 93 54 50 44 4d 00` 改为 `a0 1e 93 00 00 a3 a3 a3`
 | `startup.nsh` 自动同步 | ⚠️ 未在该机 UEFI Shell 上完整跑通（语法差异见 §7），最终以手动 `cp` 落地。 |
 | WWAN EM7430 / 指纹 NB-2033-U | 有硬件、有存档资料（EM7430 含 Cellular pkg 与源码），**未实装**。 |
 | 接力 / Handoff | 需真实 SMBIOS 三码（仓库三码为占位符），未验证。 |
+| S3 睡眠（固件级，12-09 定论） | 固件按 S0ix 设计，S3 唤醒 = 整机复位（`0x0000001F EFI/Bootrom Failure`）。传统睡眠/合盖睡眠不可用，**勿再当作配置问题排查**。替代方案：永不自动睡眠 + 手动关机。`pmset disablesleep 1` 是否已设：待补充。 |
+| S4 休眠方案 | 12-09 曾备好脚本（合盖写盘关机、开盖恢复会话）但用户明确放弃；**未实装验证**。 |
 
 ---
 
