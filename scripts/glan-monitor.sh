@@ -1,7 +1,9 @@
 #!/bin/bash
 # GLAN 有线网卡监控：插线测试 + 系统稳定性观察
 # 输出：docs/glan-monitor.log（每 2 秒一行）
-LOG=/Users/ppphp/WorkBuddy/2026-12-11-00-25-48/hackintosh-fujitsu-lifebook-u9311/docs/glan-monitor.log
+# 日志路径：默认写到脚本所在仓库的 docs/ 目录；放在任意位置都能跑，不泄露本机用户名
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+LOG="${GLAN_LOG:-$REPO_DIR/docs/glan-monitor.log}"
 DIAG=/Library/Logs/DiagnosticReports
 BASE_DIAG=$(ls "$DIAG" 2>/dev/null | wc -l | tr -d ' ')
 echo "=== GLAN MONITOR START $(date '+%F %T') baseline_diag=$BASE_DIAG ===" >> "$LOG"

@@ -417,7 +417,9 @@ AML 层把 `a0 1e 93 54 50 44 4d 00` 改为 `a0 1e 93 00 00 a3 a3 a3`
 |---|---|---|---|
 | 12-08 | 有线网卡 ACPI 层屏蔽 `SSDT-GLANOFF` | `_SB.PC00.GLAN._STA=0` | ✅ |
 | 12-09 02:43~03:23 | **S3 睡眠排查定论**（详见下文专节） | 固件为 Modern Standby 机型，**S3 唤醒 = 整机复位重启**，固件级不可修 | ✅ 定论 |
+| 12-09 白天 | **Apple ID 登录失败定位**（详见下文专节） | 真因 = 大陆出口 IP + 7890 代理关闭触发 Apple 风控；开干净代理后解决，**EFI/三码/GPU 全部健康无需改** | ✅ |
 | 12-09 19:44 | DeviceProperties 毒药 `Pci(0x1f,0x6)` → `ffffffff` | 与 GLANOFF **双层缺一不可** | ✅ |
+| 12-09 19:44 | **OC 整套切 RELEASE 1.0.5 + 日志精简 + Timeout=3** | DEBUG→RELEASE（OpenCore.efi + 3 驱动 + OpenShell + BOOTx64）；`Target` 67→0、`AppleDebug`/`SysReport`→false（保留 `ApplePanic`/`DisableWatchDog`）；boot-args 去 `-liludbgall`/`-btleadvdbg`；Timeout 30→3；ocvalidate 1.0.5 修 5 处 `Base`/`BaseSkip` schema 后零错误。备份 `scratch/esp_backup_pre_release_20261209_194452` | ✅ |
 | 12-09~10 | 界面卡死 / GPU hang / gpuRestart 风暴 | **WEX 内核 0.8.7 + 载荷 0.4.4 错配** → 升载荷 **0.4.6** | ✅ |
 | 12-11 | 有线网卡「插网线卡死」平反 + AMT 缺陷定论 | 卡死真凶是 WEX 错配；但 AMT/ME 占 PHY 权限 → IntelMausi `!registered` 半死态 → **拖住关机** | ✅ |
 | 12-11 | 换内置 NVMe（WDC SN530）+ NVMeFix | 深度睡眠唤醒问题随 USB→NVMe 迁移自动消失 | ✅ |
@@ -457,9 +459,29 @@ macOS 不支持 S0ix，两头落空。**本机无法实现传统睡眠，是固�
 S4 休眠脚本曾备好（`sleep_s4_hibernate_apply.sh`）但用户明确**不再折腾**；
 替代方案为 `pmset` 禁自动睡眠 + 需要时手动关机。
 
-**遗留风险**：`disablesleep` 未设 1 时**合盖仍会触发睡眠 → 变重启**，存在
-「合盖入包 → 复位重启 → OC 菜单停 30s → 自动进系统 → 包内全速运行发热」的风险。
-是否已设 `pmset -a disablesleep 1`：**待补充**。
+**遗留风险（已确认未处理）**：`pmset -a disablesleep 1` **未设置**（用户 12-09 明确
+「算了就这样吧」，只设了 `sleep 0 displaysleep 10`）。因此**合盖仍会触发睡眠 → 变重启**，
+存在「合盖入包 → 复位重启 → OC 菜单（现 Timeout=3）→ 自动进系统 → 包内全速运行发热」的风险。
+如要彻底避免，自行执行 `sudo pmset -a disablesleep 1`（零风险、可逆）；否则出门请直接关机。
+屏幕关闭（`displaysleep=10`）与系统睡眠是两套独立计时器，关屏 ≠ 睡眠，电池模式下关屏不会睡。
+
+### Apple ID 登录失败定位（12-09，✅ 非配置问题）
+
+**现象**：App Store 报 `-7048`；注册账户卡在「发邮件验证码」一直 "try again later"，收不到邮件。
+
+**取证链（逐项排除 EFI 侧因素）**：
+- 设备认证健康：`SignAndAttestation` / `FetchAttestation` **成功**（无 Error），`/var/db/fpsd/adi/adi.pb` 有效（1242B）。
+- 三码自洽、SMBIOS Type1 UUID 注入正确、系统时间准（sntp 偏移 +0.04s）。
+- GPU/WebView 健康：Metal 实测 `Intel(R) TGL Unknown` 设备可用、WebKit.GPU 进程存活、近 2h `setGPURole` 失败 **0 次**。（此前 `ioreg -c IOGPUDevice`=0 是我方沙盒视野限制的假象，已撤销该怀疑。）
+- 无系统代理、无第三方根证书、无 MITM；gsa/idmsa/setup.icloud.com TCP443 全可达。
+- **关键反转**：curl 曾报 `gsa.apple.com` 解析到 127.0.0.1，实为取证 shell 自身的 `HTTP_PROXY`，非系统 DNS 劫持（`--noproxy '*'` 直连后正常解析到 17.x）。
+
+**真因**：出口 IPv4 `120.225.135.222`（中国移动·山东），7890 代理实际已关闭（/Applications 无代理客户端、端口全未监听）。
+`bag.itunes.apple.com` 被大陆 CDN 接管。登录流程走到 `ServerDrivenSecondaryAction`（服务器驱动的风控/2FA/条款网页）超时 30~60s → `ViewBridge NSViewBridgeErrorCanceled` → `-7048`；注册验证码 "try again later" 同属大陆 IP 风控特征。
+
+**结论 / 修复**：设备侧（SMBIOS/三码/ADI/GPU/网络栈）全部健康，**无需改 config/kext/GPU**。
+启用干净稳定的非大陆出口后 Apple ID 恢复正常（用户 12-09 确认）。代理必须**系统级/TUN 全局**生效，
+只代理浏览器则 akd 仍走直连，照样被风控。详见 [TROUBLESHOOTING §⑭](TROUBLESHOOTING.md)。
 
 ### 声卡 / 无线栈的最终落点（12-06 ~ 12-08）
 
@@ -497,7 +519,7 @@ S4 休眠脚本曾备好（`sleep_s4_hibernate_apply.sh`）但用户明确**不�
 | WWAN EM7430 / 指纹 NB-2033-U | 有硬件、有存档资料（EM7430 含 Cellular pkg 与源码），**未实装**。 |
 | 接力 / Handoff | 需真实 SMBIOS 三码（仓库三码为占位符），未验证。 |
 | 11-17 ~ 12-04 空档 | ⚠️ 无工作记录。推断为「判定天花板后暂停」，未证实。 |
-| S3 睡眠（固件级） | 固件按 S0ix 设计，S3 唤醒 = 整机复位（`0x0000001F`）。**勿再当作配置问题排查**。`pmset disablesleep 1` 是否已设：待补充。 |
+| S3 睡眠（固件级） | 固件按 S0ix 设计，S3 唤醒 = 整机复位（`0x0000001F`）。**勿再当作配置问题排查**。`pmset disablesleep 1` **未设**（用户选择保留现状），故合盖仍会睡眠→重启。 |
 | S4 休眠方案 | 12-09 备好脚本但用户明确放弃；**未实装验证**。 |
 
 ---

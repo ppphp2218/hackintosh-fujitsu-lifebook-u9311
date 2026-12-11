@@ -20,7 +20,7 @@
 | 项目 | 状态 |
 |---|---|
 | 系统 | macOS Sequoia 15.8.2 (Build 24H232) ✅ 实机运行中 |
-| 引导 | OpenCore（DEBUG 版本，含 OpenRuntime/OpenHfsPlus/ResetNvramEntry） |
+| 引导 | OpenCore **1.0.5 RELEASE**（含 OpenRuntime/OpenHfsPlus/ResetNvramEntry；12-09 从 DEBUG 整套切换） |
 | SMBIOS | MacBookPro15,4 |
 | 显卡加速 | Iris Xe QE/CI 正常，Metal 2 ✅ |
 | 系统盘 | WDC PC SN530 256G NVMe（原 USB 硬盘盒测试盘已迁移完成）✅ TRIM 正常 |
@@ -64,6 +64,13 @@ AMT/ME 有问题且 BIOS 无法关闭，永久占用 PHY 侧带权限 → IntelM
 未通过/未验证：➖ 深度睡眠唤醒时 WWAN/指纹 无驱动；➖ AirDrop（ForbiddenItlwm 不支持）；
 ➖ 接力/Handoff（需真实 SMBIOS 三码）；➖ WWAN EM7430 Cellular（有 Cellular-2.6.2.pkg 与源码存档，未实装）
 
+✅ Apple ID / iCloud 登录 —— **配置无问题，2026-12-09 已解决**：先在大陆出口 IP（7890
+代理关闭）下登录/注册失败（App Store `-7048`、注册卡在"发邮件验证码 try again later"），
+启用干净的非大陆代理后恢复正常。排查中已排除设备认证（SignAndAttestation/FetchAttestation
+成功、adi.pb 有效）、GPU/WebView（Metal 可用、`setGPURole` 失败 0 次）、三码自洽、
+MITM/第三方根证书等所有 EFI 侧因素。**结论：这是 Apple 对大陆 IP 的风控，不是黑苹果配置问题——
+遇到登录失败先查出口 IP，别改 config/kext/GPU。** 详见 [docs/TROUBLESHOOTING.md §⑭](docs/TROUBLESHOOTING.md)。
+
 ## 当前 boot-args（每个都有存在意义，别乱删）
 
 ```
@@ -80,8 +87,8 @@ AMT/ME 有问题且 BIOS 无法关闭，永久占用 PHY 侧带权限 → IntelM
 | `alcverbs=1` | verb 注入 | 引脚配置错 |
 | `-sstdmiclayout=1` | SST DMIC 布局 | **麦克风无声（易漏）** |
 | `-btleadv` | BLE 广播修正 | Sequoia 蓝牙配对异常 |
-| `debug=0x100` | OC 调试日志 | 稳定后可删（省 2-3s 启动） |
-| `keepsyms=1` | panic 保留符号 | 读不了崩溃日志 |
+| `debug=0x100` | 内核 panic 时 halt（保留，供事后抓崩溃） | **别删**——删了 panic 时不 halt，难定位；OC 层日志已由 config `Target=0` 关闭，两者不是一回事 |
+| `keepsyms=1` | panic 保留符号 | **别删**——读不了崩溃日志的符号化 |
 | `-wex-blfix` | WhateverXe 背光修复 | **亮度滑条立刻变灰，无替代** |
 
 ⚠️ **已移除且不要加回**：`-vi2c-force-polling` —— I2C0/TPD0 时代拐杖，会让触摸板钉死 8ms 轮询卡顿。移除后 VoodooI2C 走 GPIO 中断，若注册失败有自动轮询回退。
@@ -95,14 +102,14 @@ EFI/
 └── OC/
     ├── OpenCore.efi
     ├── config.plist            # ★ 唯一生效配置
-    ├── ACPI/                    # 10 张启用表（见下）
-    ├── Kexts/                   # 25 个启用 kext（见下）
+    ├── ACPI/                    # 11 张启用表（见下）
+    ├── Kexts/                   # 26 个启用 kext 条目（含子插件，见下）
     ├── Drivers/                 # OpenRuntime / OpenHfsPlus / ResetNvramEntry
-    ├── Tools/                   # OpenShell / CleanNvram
+    ├── Tools/                   # OpenShell（唯一一个）
     └── Resources/Font/          # OC 主题字体
 ```
 
-## ACPI 表（10 张启用）
+## ACPI 表（11 张启用）
 
 | 表 | 作用 |
 |---|---|

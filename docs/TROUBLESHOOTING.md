@@ -70,7 +70,16 @@ pkgutil --pkg-info org.b00t0x.WhateverXe.Common   # 用户态载荷版本
 Swift 3 / Dell Latitude 5320（TGL）同样症状。**勿再当配置问题排查、勿再换驱动试**
 （GPU 无辜，失败发生在 EFI 阶段）。替代方案：pmset `sleep 0` 永不自动睡眠 + 关屏独立
 可用；合盖场景直接关机。注意与 ⑨「长睡不醒」区分：⑨ 是换盘前特定观察，与 S3 定论
-的关系见 HISTORY.md §8。
+的关系见 HISTORY.md §10。
+
+**⑭ Apple ID / iCloud 登不上、App Store `-7048`、注册卡在邮件验证码（2026-12-09 定论）**：
+**先看出口 IP，别动 EFI。** 在大陆 IP 且代理关闭时，Apple 服务端风控拦截登录/注册——
+现象为 `ServerDrivenSecondaryAction`（服务器驱动网页 UI）超时 30~60s →
+`ViewBridge NSViewBridgeErrorCanceled` → 最终 `-7048`；注册则一直 "try again later"
+不发验证码。设备侧全部健康（SignAndAttestation/FetchAttestation 成功、adi.pb 有效、
+三码自洽、时间准、无 MITM/第三方根证书、Metal 正常、`setGPURole` 失败 0 次），
+**不是配置/GPU/显卡驱动问题**。修复：启用干净稳定的非大陆出口（系统级/TUN 全局代理，
+不能只代理浏览器，否则 akd 仍走直连），确认 `curl ifconfig.me` 不再是大陆 IP 后重试即可。
 
 ## 版本错配深挖（ADR 级结论）
 
